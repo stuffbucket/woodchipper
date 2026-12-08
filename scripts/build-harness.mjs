@@ -47,6 +47,11 @@ const REQUIRED_PATHS = [
 	".pi/extensions/lib/pi-flow/runners.ts",
 	"bin/woodchipper.mjs",
 	"scripts/woodchipper-ctl.mjs",
+	"scripts/install-ghidra.mjs",
+	"scripts/ghidra-release.json",
+	"scripts/doctor.mjs",
+	"scripts/setup.mjs",
+	"scripts/pi-overlay-stamp.mjs",
 ];
 
 function main() {
@@ -80,6 +85,9 @@ function main() {
 		"scripts/build-harness.mjs",
 		"scripts/build-vendor-overrides.mjs",
 		"scripts/build-pi-overlay.mjs",
+		"scripts/install-ghidra.mjs",
+		"scripts/doctor.mjs",
+		"scripts/setup.mjs",
 	]) {
 		fs.chmodSync(path.join(PROJECT_ROOT, scriptRel), 0o755);
 	}

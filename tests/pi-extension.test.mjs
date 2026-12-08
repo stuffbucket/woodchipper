@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,8 +46,11 @@ import {
 } from "../.pi/extensions/lib/triage.ts";
 import {
 	buildWoodchipperPiArgs,
+	childExitCode,
+	childStdioForSubcommand,
 	extractWorkspaceCliFlag,
 	initializeActiveWorkspace,
+	resolveWorkspaceSource,
 } from "../bin/woodchipper.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -60,6 +64,7 @@ function createMockPiApi() {
 		handlers: new Map(),
 		sentUserMessages: [],
 		sentMessages: [],
+		sendUserMessageImpl: undefined,
 	};
 
 	const pi = {
@@ -86,6 +91,7 @@ function createMockPiApi() {
 		},
 		sendUserMessage(content, options) {
 			state.sentUserMessages.push({ content, options });
+			return state.sendUserMessageImpl?.(content, options);
 		},
 		sendMessage(message, options) {
 			state.sentMessages.push({ message, options });
@@ -451,10 +457,73 @@ test("runStaticTriage handles option-like filenames (--help) safely and skips ha
 	}
 });
 
+test("native triage routes Mach-O and PE away from the ELF-only layout inspector", () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wc-native-routing-"));
+	try {
+		const machO = path.join(tmpDir, "sample-macho");
+		const machHeader = Buffer.alloc(32);
+		machHeader.writeUInt32LE(0xfeedfacf, 0);
+		machHeader.writeUInt32LE(0x0100000c, 4);
+		machHeader.writeUInt32LE(0, 8);
+		machHeader.writeUInt32LE(2, 12);
+		fs.writeFileSync(machO, machHeader);
+		const machResult = runStaticTriage(machO, tmpDir);
+		assert.match(machResult.fileDescription, /Mach-O/i);
+		assert.equal(machResult.targetFreeToolsFirst.some((tool) => tool.includes("inspect_binary_layout")), false);
+		assert.ok(machResult.initialReaToolSequence.some((step) => step.includes("inspect_macho")));
+		const machBin = path.join(tmpDir, "sample.bin");
+		fs.writeFileSync(machBin, machHeader);
+		const machBinResult = runStaticTriage(machBin, tmpDir);
+		assert.equal(machBinResult.recommendedSubSkill, "woodchipper-native");
+		assert.equal(machBinResult.targetFreeToolsFirst.some((tool) => tool.includes("inspect_firmware_regions")), false);
+
+		const pe = path.join(tmpDir, "sample.exe");
+		fs.writeFileSync(pe, Buffer.from("PE\0\0"));
+		const peResult = runStaticTriage(pe, tmpDir);
+		assert.equal(peResult.targetFreeToolsFirst.some((tool) => tool.includes("inspect_binary_layout")), false);
+		assert.ok(peResult.targetFreeToolsFirst.some((tool) => tool.includes("inspect_pe_resources")));
+
+		const dos = path.join(tmpDir, "sample.com");
+		const dosHeader = Buffer.alloc(64);
+		dosHeader.write("MZ");
+		dosHeader.writeUInt16LE(0x90, 2);
+		dosHeader.writeUInt16LE(3, 4);
+		dosHeader.writeUInt16LE(4, 8);
+		dosHeader.writeUInt16LE(0xffff, 12);
+		dosHeader.writeUInt16LE(0xb8, 16);
+		dosHeader.writeUInt16LE(0x40, 24);
+		fs.writeFileSync(dos, dosHeader);
+		const dosResult = runStaticTriage(dos, tmpDir);
+		assert.ok(dosResult.targetFreeToolsFirst.some((tool) => tool.includes("inspect_native_load_image")));
+		assert.equal(dosResult.targetFreeToolsFirst.some((tool) => tool.includes("inspect_pe_resources")), false);
+
+		const onnx = path.join(tmpDir, "model.onnx");
+		fs.writeFileSync(onnx, "model fixture");
+		const onnxResult = runStaticTriage(onnx, tmpDir);
+		assert.equal(onnxResult.targetFreeToolsFirst.some((tool) => tool.includes("objdump")), false);
+		assert.ok(onnxResult.notes.some((note) => note.includes("do not route")));
+
+		const gguf = path.join(tmpDir, "model.gguf");
+		fs.writeFileSync(gguf, "GGUF fixture");
+		const ggufResult = runStaticTriage(gguf, tmpDir);
+		assert.ok(ggufResult.targetFreeToolsFirst.some((tool) => tool.includes("rea.mjs inspect-model-artifact")));
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
 test("woodchipper_triage, woodchipper_playbook, slash commands, and before_agent_start enrichment work end-to-end", async () => {
 	const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "wc-e2e-proj-"));
-	const prevEnv = process.env.WOODCHIPPER_PROJECT_ROOT;
+	const prevEnv = {
+		projectRoot: process.env.WOODCHIPPER_PROJECT_ROOT,
+		workspace: process.env.WOODCHIPPER_WORKSPACE,
+		targetPath: process.env.WOODCHIPPER_TARGET_PATH,
+		workspaceMode: process.env.WOODCHIPPER_WORKSPACE_MODE,
+	};
 	process.env.WOODCHIPPER_PROJECT_ROOT = ROOT;
+	delete process.env.WOODCHIPPER_WORKSPACE;
+	delete process.env.WOODCHIPPER_TARGET_PATH;
+	delete process.env.WOODCHIPPER_WORKSPACE_MODE;
 	try {
 		const { pi, state } = createMockPiApi();
 		woodchipperReaExtension(pi);
@@ -563,12 +632,165 @@ test("woodchipper_triage, woodchipper_playbook, slash commands, and before_agent
 		});
 		assert.equal(shutdownCalled, true, "Expected /exit to call ctx.shutdown()");
 	} finally {
-		if (prevEnv === undefined) {
-			delete process.env.WOODCHIPPER_PROJECT_ROOT;
-		} else {
-			process.env.WOODCHIPPER_PROJECT_ROOT = prevEnv;
-		}
+		if (prevEnv.projectRoot === undefined) delete process.env.WOODCHIPPER_PROJECT_ROOT;
+		else process.env.WOODCHIPPER_PROJECT_ROOT = prevEnv.projectRoot;
+		if (prevEnv.workspace === undefined) delete process.env.WOODCHIPPER_WORKSPACE;
+		else process.env.WOODCHIPPER_WORKSPACE = prevEnv.workspace;
+		if (prevEnv.targetPath === undefined) delete process.env.WOODCHIPPER_TARGET_PATH;
+		else process.env.WOODCHIPPER_TARGET_PATH = prevEnv.targetPath;
+		if (prevEnv.workspaceMode === undefined) delete process.env.WOODCHIPPER_WORKSPACE_MODE;
+		else process.env.WOODCHIPPER_WORKSPACE_MODE = prevEnv.workspaceMode;
 		fs.rmSync(tmpProject, { recursive: true, force: true });
+	}
+});
+
+test("prompt-injecting slash commands await their nested agent turn", async () => {
+	const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "wc-command-await-"));
+	const target = path.join(tmpProject, "target.js");
+	fs.writeFileSync(target, "console.log('target');\n", "utf8");
+	const previous = {
+		projectRoot: process.env.WOODCHIPPER_PROJECT_ROOT,
+		workspace: process.env.WOODCHIPPER_WORKSPACE,
+		targetPath: process.env.WOODCHIPPER_TARGET_PATH,
+		workspaceMode: process.env.WOODCHIPPER_WORKSPACE_MODE,
+	};
+	process.env.WOODCHIPPER_PROJECT_ROOT = tmpProject;
+	process.env.WOODCHIPPER_WORKSPACE = "command-await";
+	process.env.WOODCHIPPER_WORKSPACE_MODE = "named";
+	delete process.env.WOODCHIPPER_TARGET_PATH;
+	try {
+		const { pi, state } = createMockPiApi();
+		woodchipperReaExtension(pi);
+		let releaseTurn;
+		state.sendUserMessageImpl = () => new Promise((resolve) => {
+			releaseTurn = resolve;
+		});
+		let handlerResolved = false;
+		const pending = state.commands.get("triage").handler(target, {
+			cwd: tmpProject,
+			hasUI: false,
+			ui: { notify() {} },
+		}).then(() => {
+			handlerResolved = true;
+		});
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(handlerResolved, false, "slash command must remain active until the injected turn settles");
+		releaseTurn();
+		await pending;
+		assert.equal(handlerResolved, true);
+		assert.equal(fs.existsSync(path.join(tmpProject, "workspaces", "command-await", "TRIAGE_MAP.md")), true);
+		const workspaceDirs = fs.readdirSync(path.join(tmpProject, "workspaces"), { withFileTypes: true });
+		assert.equal(
+			workspaceDirs.some((entry) => entry.isDirectory() && /^target\.js-[a-f0-9]{8}$/.test(entry.name)),
+			false,
+			"the first target must stay aligned with a named startup workspace",
+		);
+
+		const secondTarget = path.join(tmpProject, "second.js");
+		fs.writeFileSync(secondTarget, "console.log('second');\n", "utf8");
+		const secondTriage = await state.tools.get("woodchipper_triage").execute(
+			"named-second",
+			{ path: secondTarget },
+			undefined,
+			undefined,
+			{ cwd: tmpProject },
+		);
+		assert.notEqual(secondTriage.details.workspace.workspaceSlug, "command-await");
+		const originalNamedLedger = new EvidenceLedger(tmpProject, "command-await");
+		assert.equal(originalNamedLedger.getData().targetPath, target);
+	} finally {
+		if (previous.projectRoot === undefined) delete process.env.WOODCHIPPER_PROJECT_ROOT;
+		else process.env.WOODCHIPPER_PROJECT_ROOT = previous.projectRoot;
+		if (previous.workspace === undefined) delete process.env.WOODCHIPPER_WORKSPACE;
+		else process.env.WOODCHIPPER_WORKSPACE = previous.workspace;
+		if (previous.targetPath === undefined) delete process.env.WOODCHIPPER_TARGET_PATH;
+		else process.env.WOODCHIPPER_TARGET_PATH = previous.targetPath;
+		if (previous.workspaceMode === undefined) delete process.env.WOODCHIPPER_WORKSPACE_MODE;
+		else process.env.WOODCHIPPER_WORKSPACE_MODE = previous.workspaceMode;
+		fs.rmSync(tmpProject, { recursive: true, force: true });
+	}
+});
+
+test("auto-derived target workspaces switch cleanly between unrelated targets", async () => {
+	const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "wc-target-switch-"));
+	const previous = {
+		projectRoot: process.env.WOODCHIPPER_PROJECT_ROOT,
+		workspace: process.env.WOODCHIPPER_WORKSPACE,
+		targetPath: process.env.WOODCHIPPER_TARGET_PATH,
+		workspaceMode: process.env.WOODCHIPPER_WORKSPACE_MODE,
+	};
+	process.env.WOODCHIPPER_PROJECT_ROOT = tmpProject;
+	process.env.WOODCHIPPER_WORKSPACE = "default";
+	process.env.WOODCHIPPER_WORKSPACE_MODE = "default";
+	delete process.env.WOODCHIPPER_TARGET_PATH;
+	try {
+		const targetA = path.join(tmpProject, "alpha.js");
+		const targetB = path.join(tmpProject, "beta.js");
+		fs.writeFileSync(targetA, "export const alpha = 1;\n", "utf8");
+		fs.writeFileSync(targetB, "export const beta = 2;\n", "utf8");
+		const { pi, state } = createMockPiApi();
+		woodchipperReaExtension(pi);
+		const triageTool = state.tools.get("woodchipper_triage");
+		const first = await triageTool.execute("switch-a", { path: targetA }, undefined, undefined, { cwd: tmpProject });
+		const second = await triageTool.execute("switch-b", { path: targetB }, undefined, undefined, { cwd: tmpProject });
+		assert.notEqual(first.details.workspace.workspaceSlug, second.details.workspace.workspaceSlug);
+		assert.equal(fs.existsSync(first.details.workspace.triageMapPath), true);
+		assert.equal(fs.existsSync(second.details.workspace.triageMapPath), true);
+	} finally {
+		if (previous.projectRoot === undefined) delete process.env.WOODCHIPPER_PROJECT_ROOT;
+		else process.env.WOODCHIPPER_PROJECT_ROOT = previous.projectRoot;
+		if (previous.workspace === undefined) delete process.env.WOODCHIPPER_WORKSPACE;
+		else process.env.WOODCHIPPER_WORKSPACE = previous.workspace;
+		if (previous.targetPath === undefined) delete process.env.WOODCHIPPER_TARGET_PATH;
+		else process.env.WOODCHIPPER_TARGET_PATH = previous.targetPath;
+		if (previous.workspaceMode === undefined) delete process.env.WOODCHIPPER_WORKSPACE_MODE;
+		else process.env.WOODCHIPPER_WORKSPACE_MODE = previous.workspaceMode;
+		fs.rmSync(tmpProject, { recursive: true, force: true });
+	}
+});
+
+test("ask mode detaches a never-closing parent stdin pipe", async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wc-ask-stdin-"));
+	try {
+		const fakePi = path.join(tmpDir, "fake-pi.mjs");
+		fs.writeFileSync(
+			fakePi,
+			"#!/usr/bin/env node\nconsole.log(process.argv.slice(2).join('\\n'));\nprocess.stdin.resume();\nprocess.stdin.on('end', () => { console.log('stdin-ended'); });\n",
+			{ mode: 0o755 },
+		);
+		const target = path.join(tmpDir, "target.js");
+		fs.writeFileSync(target, "console.log('target');\n", "utf8");
+		const child = spawn(process.execPath, ["--experimental-strip-types", path.join(ROOT, "bin", "woodchipper.mjs"), "ask", `Analyze ${target}`], {
+			cwd: ROOT,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				WOODCHIPPER_PI_BIN: fakePi,
+				WOODCHIPPER_SKIP_AUTO_SETUP: "1",
+				WOODCHIPPER_STATE_ROOT: tmpDir,
+				WOODCHIPPER_WORKSPACE: "",
+				WOODCHIPPER_TARGET_PATH: "",
+				WOODCHIPPER_WORKSPACE_MODE: "default",
+			},
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (chunk) => { stdout += chunk; });
+		child.stderr.on("data", (chunk) => { stderr += chunk; });
+		let timeout;
+		const exit = await Promise.race([
+			new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal }))),
+			new Promise((_, reject) => {
+				timeout = setTimeout(() => reject(new Error("ask mode waited for parent stdin EOF")), 3000);
+			}),
+		]);
+		clearTimeout(timeout);
+		assert.deepEqual(exit, { code: 0, signal: null }, stderr);
+		assert.match(stdout, /stdin-ended/);
+		assert.match(stdout, /workspaces[\\/]target\.js-[a-f0-9]{8}[\\/]sessions/);
+		child.stdin.destroy();
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 });
 
@@ -734,6 +956,12 @@ test("workspaces isolate findings per target and never leak into global XDG or ~
 		const sessionDirIdx = piArgs.indexOf("--session-dir");
 		assert.ok(sessionDirIdx !== -1, "Expected --session-dir to be passed to Pi");
 		assert.match(piArgs[sessionDirIdx + 1], /workspaces\/.*\/sessions$/);
+		const resumedPrintArgs = buildWoodchipperPiArgs(["--session-id", "session-123"], "print");
+		assert.ok(resumedPrintArgs.includes("--print"));
+		assert.deepEqual(
+			resumedPrintArgs.slice(resumedPrintArgs.indexOf("--session-id"), resumedPrintArgs.indexOf("--session-id") + 2),
+			["--session-id", "session-123"],
+		);
 
 		// 7. Verify custom TUI header box renders within terminal width
 		const headerLines = renderWoodchipperHeaderLines(90, {
@@ -761,6 +989,36 @@ test("workspaces isolate findings per target and never leak into global XDG or ~
 		assert.equal(initWs.slug, "router-audit");
 		assert.ok(fs.existsSync(initWs.sessionDir));
 		assert.ok(listExistingWorkspaces(tmpRoot).includes("router-audit"));
+		assert.deepEqual(childStdioForSubcommand("ask"), ["ignore", "inherit", "inherit"]);
+		assert.equal(childStdioForSubcommand("tui"), "inherit");
+		assert.equal(childExitCode(0, null), 0);
+		assert.equal(childExitCode(null, "SIGTERM"), 128 + os.constants.signals.SIGTERM);
+		assert.equal(childExitCode(null, null), 1);
+
+		const namedTarget = path.join(tmpRoot, "targets", "realms");
+		fs.mkdirSync(namedTarget, { recursive: true });
+		const namedLedger = new EvidenceLedger(tmpRoot, "realms");
+		assert.equal(namedLedger.getWorkspaceSlug(), "realms");
+		namedLedger.bindTargetPath(namedTarget);
+		assert.equal(namedLedger.getWorkspaceSlug(), "realms", "binding a detected target must not split a named workspace");
+		assert.equal(namedLedger.getData().targetPath, namedTarget);
+		assert.equal(namedLedger.getWorkspaceDir(), path.join(tmpRoot, "workspaces", "realms"));
+		const reboundNamedLedger = new EvidenceLedger(tmpRoot, "realms");
+		assert.equal(reboundNamedLedger.getData().targetPath, namedTarget, "bound target must survive a ledger reload");
+
+		const relativePathWorkspace = initializeActiveWorkspace("./targets/realms", tmpRoot, tmpRoot);
+		assert.equal(relativePathWorkspace.targetPath, namedTarget);
+		const pathWorkspace = initializeActiveWorkspace(namedTarget, tmpRoot);
+		assert.match(pathWorkspace.slug, /^realms-[a-f0-9]{8}$/);
+		assert.equal(pathWorkspace.targetPath, namedTarget);
+		assert.equal(
+			resolveWorkspaceSource(undefined, process.env),
+			namedTarget,
+			"the second launcher initialization must preserve a prompted target path",
+		);
+		const inheritedTargetLedger = new EvidenceLedger(tmpRoot);
+		assert.equal(inheritedTargetLedger.getWorkspaceSlug(), pathWorkspace.slug);
+		assert.equal(inheritedTargetLedger.getData().targetPath, namedTarget);
 
 		// 9. Verify Homebrew Cellar installs route workspaces to ~/woodchipper/workspaces (or ./woodchipper/workspaces when ./woodchipper exists in cwd)
 		const fakeHome = path.join(tmpRoot, "fake-home");
@@ -806,6 +1064,8 @@ test("workspaces isolate findings per target and never leak into global XDG or ~
 		assert.equal(fs.existsSync(fakeReaCacheFile), false);
 	} finally {
 		delete process.env.WOODCHIPPER_WORKSPACE;
+		delete process.env.WOODCHIPPER_TARGET_PATH;
+		delete process.env.WOODCHIPPER_WORKSPACE_MODE;
 		fs.rmSync(tmpRoot, { recursive: true, force: true });
 	}
 });

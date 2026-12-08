@@ -8,3 +8,4 @@ reports/
 workspaces/
 vendor/gliner-runner/models/
 vendor/overrides/packages/
+/RELEASE_SOURCE.json

@@ -22,10 +22,13 @@ answers the question in milliseconds:
 | **Desktop / app bundle container** | `open_binary` + `inspect_artifact` (`detail: "summary"`) | `inspect-artifact --detail summary` | Inventories packaged files, embedded archives, and runtime markers; for Electron/JS trees use `analyze_javascript_application`. |
 | **Go compiler, modules, build flags** | `inspect_go_binary` | `inspect-go-binary <path>` | Target-free static ELF/PE/Mach-O parser; no Go or disassembler needed. |
 | **Rust cargo-auditable crates (`.dep-v0`)** | `inspect_rust_binary` | `inspect-rust-binary <path>` | Target-free extractor for crate graph and versions (`include_dependencies: true`). |
-| **ELF sections, symbols, relocs, mitigations** | `inspect_binary_layout` (`detail: "summary"`) | `inspect-binary-layout <path>` | Target-free offline layout & mitigation inspector (`detail: "summary"` → `inspect_analysis_view`). |
+| **ELF sections, symbols, relocs, mitigations** | `inspect_binary_layout` (`detail: "summary"`) | `inspect-binary-layout <path>` | Configured pwntools (`REA_PWNTOOLS_PYTHON`) on Linux x64 / ELF64 x86-64 layout & mitigation inspector (`detail: "summary"` → `inspect_analysis_view`). |
 | **Disassembly / section headers (`objdump`)** | `inspect_with_objdump` | `inspect-with-objdump <path>` | Target-free `objdump` wrapper for quick section, symbol, and instruction inspection. |
 | **PE32/PE32+ resource tree & icons** | `inspect_pe_resources` | `inspect-pe-resources <path>` | Target-free extractor for resource IDs, UTF-16 names, code pages, and SHA-256. |
 | **Mach-O slices, load commands, exports** | `open_binary` + `inspect_macho` (`detail: "summary"`) | `inspect-macho` | Active-session Mach-O inspector; use `detail: "summary"` on frameworks, then page via `inspect_analysis_view` (`kind: "macho"`). |
+| **GGUF / safetensors declarations** | _CLI-only_ | `inspect-model-artifact <path>` | Target-free metadata and tensor declaration inspection without loading model weights. |
+| **CUDA / HIP code objects** | _CLI-only_ | `inspect-gpu-code-objects <path>` | Target-free GPU target and kernel inventory. |
+| **Unity IL2CPP metadata** | _CLI-only_ | `inspect-il2cpp-metadata <path>` | Target-free `global-metadata.dat` decoding before correlation with the native binary. |
 | **Embedded regions / packed partitions** | `inspect_firmware_regions` | `inspect-firmware-regions <path>` | Target-free scanner for compressed/encrypted regions and embedded container headers. |
 
 ## Phase 2: Active-Session Deep Native Analysis (`open_binary`)

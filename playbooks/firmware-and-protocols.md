@@ -18,7 +18,7 @@ signal, and binary diagnostics workflows.
 ### Agent Execution Sequence
 
 1. **Container & Region Triage (Static Only):**
-   - Run `inspect_firmware_regions` and `inspect_binary_layout` (`detail: "summary"`) to identify SquashFS, JFFS2, UBI, cramfs, bootloaders, and kernels with exact byte offsets.
+   - Run `inspect_firmware_regions` to identify SquashFS, JFFS2, UBI, cramfs, bootloaders, and kernels with exact byte offsets. After extraction, use `inspect_binary_layout` (`detail: "summary"`) only with `REA_PWNTOOLS_PYTHON` configured on Linux x64 for supported ELF64 x86-64 payloads.
    - Extract partitions into a new empty folder via `extract_firmware`.
 2. **Headerless MCU / Raw Binary Mapping:**
    - Open raw firmware in Ghidra (`open_binary` with `format: "raw-binary"`, `architecture`, and `entry_point`).
