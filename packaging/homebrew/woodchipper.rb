@@ -41,7 +41,6 @@ class Woodchipper < Formula
     ghidra_dir = libexec/"ghidra_12.1.4_PUBLIC"
     cd libexec do
       ENV["WOODCHIPPER_RELEASE_SOURCE"] = "1"
-      ENV["WOODCHIPPER_NPM_REGISTRY"] = "https://packagefeedproxy.microsoft.io/npm/"
       ENV["WOODCHIPPER_GHIDRA_ARCHIVE"] = resource("ghidra").cached_download
       ENV["GHIDRA_INSTALL_DIR"] = ghidra_dir
       system formula_opt_bin("node")/"node", "scripts/install-ghidra.mjs"
