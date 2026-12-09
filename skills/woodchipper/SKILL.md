@@ -57,16 +57,18 @@ Pick the sub-skill that matches your target artifact or investigation goal:
 
 | Target / Goal | Sub-Skill | First MCP Tool / CLI Command |
 | :--- | :--- | :--- |
-| **Missing tools / Timeouts / Setup** | `woodchipper-setup` | `pnpm exec rea doctor --provider ghidra --skill --json` |
-| **Native ELF / PE / Mach-O / DOS / Raw** | `woodchipper-native` | `inspect_binary_layout` → `open_binary` → `search_strings`, `search_procedures`, `analyze_function` |
-| **Go / Rust / ELF Layout / PE Resources** | `woodchipper-native` | `inspect_go_binary`, `inspect_rust_binary`, `inspect_binary_layout`, `inspect_pe_resources` |
-| **GPU (CUDA/HIP) / GGUF & Safetensors** | `woodchipper-native` | `inspect_binary_layout`, `inspect_with_objdump`, `open_binary` + `inspect_artifact` |
+| **Missing tools / Timeouts / Setup** | `woodchipper-setup` | `pnpm exec rea doctor --provider ghidra --json` |
+| **ELF64 x86-64 (configured pwntools on Linux x64)** | `woodchipper-native` | `inspect_binary_layout` → `open_binary` → `search_strings`, `search_procedures`, `analyze_function` |
+| **Mach-O / PE / Raw** | `woodchipper-native` | `inspect_with_objdump`, `inspect_pe_resources`, or `open_binary` → `inspect_macho` / `inspect_artifact` |
+| **DOS MZ / COM** | `woodchipper-native` | `inspect_native_load_image`, then `open_binary` with the explicit DOS format |
+| **Go / Rust / ELF Layout / PE Resources** | `woodchipper-native` | `inspect_go_binary`, `inspect_rust_binary`, `inspect_binary_layout` (requires `REA_PWNTOOLS_PYTHON`, Linux x64, and ELF64 x86-64), `inspect_pe_resources` |
+| **GPU (CUDA/HIP) / GGUF & Safetensors** | `woodchipper-native` | CLI `inspect-gpu-code-objects` / `inspect-model-artifact`, then `inspect_with_objdump` or `open_binary` + `inspect_artifact` |
 | **Electron / ASAR / JS Bundles / HAR / SAZ** | `woodchipper-js-web` | `analyze_javascript_application` (`detail: "summary"`), `inspect_web_network_capture` |
 | **Android APK / JADX / Apktool / ADB / JEB** | `woodchipper-mobile-managed` | `inspect_android_package`, `decode_android_resources`, `list_adb_devices` |
 | **Flutter / Unity IL2CPP / Godot PCK** | `woodchipper-mobile-managed` | `identify_flutter_build`, `inspect_dart_aot`, `open_binary` + `inspect_artifact` |
 | **.NET Managed PE/CLI & NativeAOT** | `woodchipper-mobile-managed` | `inspect_managed_artifact`, `inspect_managed_members` |
 | **Apple `.app` / IPA / DMG / Plist / NIB / CAR** | `woodchipper-mobile-managed` | `inspect_plist`, `open_binary` → `inspect_artifact`, `decode_interface_builder`, `inspect_asset_catalog` |
-| **Firmware / Binwalk / Unblob / Regions** | `woodchipper-firmware-signals` | `inspect_firmware_regions`, `extract_firmware`, `inspect_binary_layout` |
+| **Firmware / Binwalk / Unblob / Regions** | `woodchipper-firmware-signals` | `inspect_firmware_regions`, `extract_firmware`, then format-specific native inspection |
 | **WASM / EVM Bytecode / SQLite / PCAP / Logic Signals** | `woodchipper-firmware-signals` | `inspect_wasm_artifact`, `inspect_evm_interface`, `inspect_sqlite_database`, `inspect_pcap_capture`, `decode_signal_recording` |
 | **Live Browser / Electron / Frida / GDB / LLDB / Process** | `woodchipper-runtime` | `list_browser_targets`, `list_electron_targets`, `capture_process_scenario`, `start_frida_session` |
 | **Clean-Room Spec / Feature Clone / WASM Port** | `woodchipper-reconstruction` | `build_reconstruction_obligation_ledger`, `verify_reconstruction`, `compare_functions` |

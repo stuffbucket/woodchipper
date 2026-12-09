@@ -80,7 +80,7 @@ description = "Run end-to-end Woodchipper smoke test against tests/fixtures/samp
 run = "pnpm run smoke"
 
 [tasks.doctor]
-description = "Run REA environment and external tool readiness check (Ghidra 12.1.4 + Skill Identity)"
+description = "Run REA environment and Ghidra 12.1.4 provider readiness checks"
 run = "pnpm run doctor"
 
 [tasks.rea]

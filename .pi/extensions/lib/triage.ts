@@ -393,10 +393,9 @@ export function runStaticTriage(targetPath: string, baseDir: string): StaticTria
 			notes.push("Directory appears to contain JavaScript/Electron application artifacts.");
 		} else {
 			recommendedSubSkill = "woodchipper-native";
-			targetFreeToolsFirst.push('inspect_binary_layout({ path: "<target>/<primary-binary>", detail: "summary" })');
 			initialReaToolSequence.push(
-				'1. open_binary({ path }) -> inspect_artifact({ detail: "summary" }) or run woodchipper_triage on the primary executable inside the directory',
-				"2. Run target-free metadata tools (inspect_binary_layout, inspect_go_binary, inspect_rust_binary, inspect_pe_resources) on the primary binary",
+				"1. Run woodchipper_triage on the primary executable inside the directory to identify its format",
+				"2. Use format-specific metadata tools: inspect_binary_layout only with REA_PWNTOOLS_PYTHON configured on Linux x64 for ELF64 x86-64, inspect_pe_resources for PE, or open_binary -> inspect_macho for Mach-O",
 			);
 			notes.push(`Directory with ${entries.length} top-level entries.`);
 		}
@@ -457,10 +456,11 @@ export function runStaticTriage(targetPath: string, baseDir: string): StaticTria
 				"3. Check lib/ for native JNI or Flutter/Dart AOT artifacts (identify_flutter_build / inspect_dart_aot)",
 			);
 		} else if (baseName === "global-metadata.dat") {
-			targetFreeToolsFirst.push('inspect_binary_layout({ path: "<target>", detail: "summary" })');
+			targetFreeToolsFirst.push('node node_modules/rea-agents/scripts/rea.mjs inspect-il2cpp-metadata "<target>" --json');
 			initialReaToolSequence.push(
-				"1. Open GameAssembly.dll / libil2cpp.so via open_binary and correlate string/symbol tables (search_strings / list_names)",
-				"2. Inspect global-metadata.dat structure via read_bytes / search_strings in woodchipper-native",
+				'1. Run `node node_modules/rea-agents/scripts/rea.mjs inspect-il2cpp-metadata "<target>" --json` before opening the paired native binary',
+				"2. Open GameAssembly.dll / libil2cpp.so via open_binary and correlate string/symbol tables (search_strings / list_names)",
+				"3. Correlate decoded metadata with native references and recovered strings",
 			);
 		} else if (lowerDesc.includes(".net") || lowerDesc.includes("mono/")) {
 			targetFreeToolsFirst.push(
@@ -480,7 +480,7 @@ export function runStaticTriage(targetPath: string, baseDir: string): StaticTria
 	} else if (
 		ext === ".wasm" ||
 		ext === ".wat" ||
-		ext === ".bin" ||
+		(ext === ".bin" && !/\b(elf|mach-o|pe32|ms-dos)\b/.test(lowerDesc)) ||
 		ext === ".img" ||
 		ext === ".fw" ||
 		ext === ".hex" ||
@@ -522,10 +522,7 @@ export function runStaticTriage(targetPath: string, baseDir: string): StaticTria
 			targetFreeToolsFirst.push('decode_signal_recording({ path: "<target>" })');
 			initialReaToolSequence.push("1. decode_signal_recording({ path }) to inspect logic analyzer protocol frames");
 		} else {
-			targetFreeToolsFirst.push(
-				'inspect_firmware_regions({ path: "<target>" })',
-				'inspect_binary_layout({ path: "<target>", detail: "summary" })',
-			);
+			targetFreeToolsFirst.push('inspect_firmware_regions({ path: "<target>" })');
 			initialReaToolSequence.push(
 				"1. inspect_firmware_regions({ path }) to locate partitions, bootloaders, and compressed filesystems",
 				"2. extract_firmware into a dedicated empty directory if embedded filesystems are found",
@@ -541,13 +538,22 @@ export function runStaticTriage(targetPath: string, baseDir: string): StaticTria
 		ext === ".fatbin"
 	) {
 		recommendedSubSkill = "woodchipper-native";
-		targetFreeToolsFirst.push(
-			'inspect_binary_layout({ path: "<target>", detail: "summary" })',
-			'inspect_with_objdump({ path: "<target>" })',
-		);
-		initialReaToolSequence.push(
-			'1. inspect_binary_layout({ path, detail: "summary" }) or open_binary({ path }) -> inspect_artifact({ detail: "summary" })',
-		);
+		if (ext === ".gguf" || ext === ".safetensors") {
+			targetFreeToolsFirst.push('node node_modules/rea-agents/scripts/rea.mjs inspect-model-artifact "<target>" --json');
+			initialReaToolSequence.push(
+				'1. Run `node node_modules/rea-agents/scripts/rea.mjs inspect-model-artifact "<target>" --json` to inspect model metadata and tensor declarations without loading weights',
+			);
+		} else if (ext === ".cubin" || ext === ".fatbin") {
+			targetFreeToolsFirst.push('node node_modules/rea-agents/scripts/rea.mjs inspect-gpu-code-objects "<target>" --json');
+			initialReaToolSequence.push(
+				'1. Run `node node_modules/rea-agents/scripts/rea.mjs inspect-gpu-code-objects "<target>" --json` to inventory GPU targets and kernels',
+			);
+		} else {
+			initialReaToolSequence.push(
+				"1. REA 6.7.0 has no dedicated ONNX/PyTorch container inspector; use format-specific model tooling instead of native object-file analyzers",
+			);
+			notes.push("ONNX/PyTorch model container detected; do not route it to inspect_binary_layout or objdump.");
+		}
 	} else if (lowerDesc.includes("core file") || ext === ".core" || ext === ".dmp") {
 		recommendedSubSkill = "woodchipper-audit";
 		recommendedPlaybook = "security-and-vr";
@@ -561,39 +567,72 @@ export function runStaticTriage(targetPath: string, baseDir: string): StaticTria
 		recommendedSubSkill = "woodchipper-native";
 		if (lowerDesc.includes("mach-o")) {
 			targetFreeToolsFirst.push(
-				'inspect_binary_layout({ path: "<target>", detail: "summary" })',
-				'inspect_go_binary({ path: "<target>" })',
-				'inspect_rust_binary({ path: "<target>" })',
-			);
-		} else if (lowerDesc.includes("elf")) {
-			targetFreeToolsFirst.push(
-				'inspect_binary_layout({ path: "<target>", detail: "summary" })',
 				'inspect_with_objdump({ path: "<target>" })',
 				'inspect_go_binary({ path: "<target>" })',
 				'inspect_rust_binary({ path: "<target>" })',
 			);
-		} else if (lowerDesc.includes("pe32") || lowerDesc.includes("ms-dos") || ext === ".exe" || ext === ".dll" || ext === ".sys") {
+			initialReaToolSequence.push(
+				"1. Run target-free Go/Rust/objdump metadata probes where applicable",
+				'2. open_binary({ path }) -> inspect_macho({ detail: "summary" }) for Mach-O headers and load commands',
+			);
+		} else if (lowerDesc.includes("elf")) {
+			const pwntoolsPython = process.env.REA_PWNTOOLS_PYTHON;
+			const binaryLayoutSupported =
+				process.platform === "linux" &&
+				process.arch === "x64" &&
+				typeof pwntoolsPython === "string" &&
+				path.isAbsolute(pwntoolsPython) &&
+				fs.existsSync(pwntoolsPython) &&
+				lowerDesc.includes("elf 64-bit") &&
+				/\b(x86-64|x86_64|amd64)\b/.test(lowerDesc);
+			targetFreeToolsFirst.push(
+				'inspect_with_objdump({ path: "<target>" })',
+				'inspect_go_binary({ path: "<target>" })',
+				'inspect_rust_binary({ path: "<target>" })',
+			);
+			if (binaryLayoutSupported) {
+				targetFreeToolsFirst.unshift('inspect_binary_layout({ path: "<target>", detail: "summary" })');
+				initialReaToolSequence.push(
+					'1. inspect_binary_layout({ path, detail: "summary" }) for this Linux x64 / ELF64 x86-64 target',
+					"2. Save parent_evidence_id and page ELF sections/symbols via inspect_analysis_view",
+				);
+			} else {
+				initialReaToolSequence.push(
+					"1. Use inspect_with_objdump plus applicable Go/Rust inspectors; inspect_binary_layout requires a configured REA_PWNTOOLS_PYTHON on Linux x64 and an ELF64 x86-64 target",
+				);
+			}
+		} else if (lowerDesc.includes("ms-dos") && !lowerDesc.includes("pe32")) {
+			targetFreeToolsFirst.push('inspect_native_load_image({ path: "<target>" })');
+			initialReaToolSequence.push(
+				"1. inspect_native_load_image({ path }) to recover DOS MZ segments, relocations, entry point, and file mappings",
+			);
+		} else if (lowerDesc.includes("pe32") || ext === ".exe" || ext === ".dll" || ext === ".sys") {
 			if (ext === ".sys") {
 				recommendedSubSkill = "woodchipper-audit";
 				recommendedPlaybook = "security-and-vr";
 			}
 			targetFreeToolsFirst.push(
 				'inspect_pe_resources({ path: "<target>" })',
-				'inspect_binary_layout({ path: "<target>", detail: "summary" })',
+				'inspect_with_objdump({ path: "<target>" })',
 				'inspect_go_binary({ path: "<target>" })',
 				'inspect_rust_binary({ path: "<target>" })',
 			);
+			initialReaToolSequence.push(
+				"1. Run inspect_pe_resources plus target-free Go/Rust/objdump metadata probes where applicable",
+				'2. open_binary({ path }) -> inspect_artifact({ detail: "summary" }) for deeper PE analysis',
+			);
 		} else {
 			targetFreeToolsFirst.push(
-				'inspect_binary_layout({ path: "<target>", detail: "summary" })',
+				'inspect_with_objdump({ path: "<target>" })',
 				'inspect_firmware_regions({ path: "<target>" })',
+			);
+			initialReaToolSequence.push(
+				"1. Run generic target-free format identification before selecting a format-specific analyzer",
 			);
 		}
 
 		initialReaToolSequence.push(
-			'1. Run target-free metadata tools FIRST (inspect_binary_layout with detail: "summary", inspect_pe_resources / inspect_with_objdump, inspect_go_binary, inspect_rust_binary)',
-			"2. Save parent_evidence_id and page sections/symbols via inspect_analysis_view",
-			'3. When Mach-O load commands, archive layout, or procedure decompilation are needed: call open_binary -> inspect_macho / inspect_artifact (detail: "summary") -> search_strings / search_procedures -> analyze_function',
+			"Then, for procedure decompilation: open_binary -> search_strings / search_procedures -> analyze_function",
 		);
 	}
 
@@ -716,7 +755,7 @@ export function runReaDoctorSummary(projectRoot: string): ReaDoctorSummary {
 	try {
 		const out = execFileSync(
 			process.execPath,
-			[reaScript, "doctor", "--provider", "ghidra", "--skill", "--json"],
+			[reaScript, "doctor", "--provider", "ghidra", "--json"],
 			{
 				cwd: projectRoot,
 				env: doctorEnv,
@@ -834,7 +873,7 @@ export function formatReaDoctorMarkdown(summary: ReaDoctorSummary): string {
 		"",
 		`- **REA Package Version:** \`${summary.reaVersion}\``,
 		`- **Catalog:** ${summary.mcpToolCount ?? "?"} MCP tools, ${summary.cliCommandCount ?? "?"} CLI commands`,
-		"- **Built-in Target-Free Analyzers:** Ready (JS/Electron AST, Mach-O/ELF/PE layout, SQLite, WASM, EVM, GGUF/Safetensors, IL2CPP, byte entropy)",
+		"- **Built-in Target-Free Analyzers:** Ready (JS/Electron AST, PE resources, plus optional configured Linux x64 / ELF64 x86-64 layout, SQLite, WASM, EVM, GGUF/Safetensors, IL2CPP, byte entropy)",
 		"",
 		"## Backend Availability (Ghidra, Hopper, IDA, JADX, WABT, tshark, sigrok)",
 		"",

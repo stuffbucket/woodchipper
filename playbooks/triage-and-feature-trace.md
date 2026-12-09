@@ -15,7 +15,7 @@ Derived from `REA-Prompts` (Sections 1, 2, 3, 11, and Wildcard) and `morluto/rea
 1. **Identify Container & Fast Metadata (No Disassembler Wait):**
    - Directory / Bundle: `open_binary` + `inspect_artifact` (`detail: "summary"`)
    - Electron / JS: `analyze_javascript_application` (`input_path`, `detail: "summary"`)
-   - Go / Rust / ELF / PE / Mach-O: `inspect_go_binary`, `inspect_rust_binary`, `inspect_binary_layout` (`detail: "summary"`), `inspect_with_objdump`, `inspect_pe_resources`, or `open_binary` + `inspect_macho` (`detail: "summary"`)
+   - Go / Rust / native: `inspect_go_binary`, `inspect_rust_binary`, `inspect_binary_layout` (`detail: "summary"`, configured `REA_PWNTOOLS_PYTHON` + Linux x64 host + ELF64 x86-64 target only), `inspect_with_objdump`, `inspect_pe_resources` (PE), or `open_binary` + `inspect_macho` (`detail: "summary"`, Mach-O)
    - Apple `.app` / Archive: `inspect_plist` (`path`), or `open_binary` + `inspect_artifact` (`detail: "summary"`) + `project_apple_application_graph`
 2. **Group Capabilities by Evidence:**
    - Group imports, strings, and modules by capability: **Network**, **Filesystem/DB**, **IPC/RPC**, **Crypto/Auth**, **UI/Entrypoints**.

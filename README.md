@@ -58,7 +58,7 @@ Instead of loading all 80+ upstream REA reference docs and 207 tool schemas into
 | `skills/woodchipper-native/` | PE/ELF/Mach-O/COFF/raw binaries, Go (`inspect_go_binary`), Rust (`inspect_rust_binary`), GPU/ML models, Ghidra/IDA/Hopper sessions |
 | `skills/woodchipper-js-web/` | Electron/ASAR (`inspect_electron_fuses`), minified JS bundles (`analyze_javascript_application` summary paging), HAR/SAZ/mitmproxy/qlog |
 | `skills/woodchipper-mobile-managed/` | Android APK/JADX/Apktool (`inspect_android_package`), Flutter (`identify_flutter_build`, `inspect_dart_aot`), Unity IL2CPP (`open_binary` + `search_strings`), Godot PCK (`inspect_artifact`), .NET (`inspect_managed_artifact`, `inspect_managed_members`), Apple `.app`/`.ipa`/`.plist` |
-| `skills/woodchipper-firmware-signals/` | Firmware regions & extraction (`inspect_firmware_regions`, `extract_firmware`, `inspect_binary_layout`), WASM (`inspect_wasm_artifact`), EVM (`inspect_evm_interface`), SQLite (`inspect_sqlite_database`), PCAP (`inspect_pcap_capture`), sigrok (`decode_signal_recording`) |
+| `skills/woodchipper-firmware-signals/` | Firmware regions & extraction (`inspect_firmware_regions`, `extract_firmware`, then format-specific native inspection), WASM (`inspect_wasm_artifact`), EVM (`inspect_evm_interface`), SQLite (`inspect_sqlite_database`), PCAP (`inspect_pcap_capture`), sigrok (`decode_signal_recording`) |
 | `skills/woodchipper-runtime/` | Bounded dynamic validation: Browser/Electron CDP, POSIX PTY, LLDB native calls & macOS UI inspection, Frida, GDB, Rizin |
 | `skills/woodchipper-reconstruction/` | Clean-room behavioral specifications (`CLONE_SPEC.md`), native-to-WASM porting plans, `build_reconstruction_obligation_ledger`, `verify_reconstruction` |
 | `skills/woodchipper-audit/` | Defensive source-to-sink trust-boundary audits, Windows/macOS kernel IOCTLs, 1-day patch diffing (`compare_application_versions`, `compare_artifacts`, `compare_functions`), crash triage (`inspect_recorded_crash`), `record_unknown` |
@@ -90,9 +90,9 @@ Woodchipper uses **`mise`** (`mise.toml`) and **`pnpm`** (`pnpm@12.11.2`):
   - Root pnpm resolution pins proxy-available `zod@4.6.7`. Pi is copied from its immutable submodule into ignored `.woodchipper/pi`, then `vendor/overrides/pi-audit.json` applies exact proxy-available Vitest, Vite, Undici, and Zod fixes plus the Docker-built `fast-uri@3.1.9` before an offline source build.
   - The Pi overlay reduces its audit report from 14 findings (7 high, 7 moderate) to zero. Two unpatchable proxy dependencies belong only to the sandbox and Gondolin example workspaces, which the runtime build excludes; the immutable upstream checkout still retains those examples. Removal and residual-audit details are in `vendor/overrides/README.md`.
 - **Headless Ghidra 12.1.4 Provider:**
-  - Installed at `~/.local/share/ghidra/ghidra_12.1.4_PUBLIC` with the compiled native macOS `arm64` Mach-O decompiler (`Ghidra/Features/Decompiler/os/mac_arm_64/decompile`) and `GHIDRA_HEADLESS_MAXMEM = "4G"`.
+  - Source setup downloads the official checksum-pinned Ghidra 12.1.4 archive to `~/.local/share/ghidra/ghidra_12.1.4_PUBLIC` and builds the host-native decompiler when the archive does not ship one (including macOS arm64). Homebrew installs the same verified archive inside the Cellar. Set `WOODCHIPPER_SKIP_GHIDRA_INSTALL=1` only for an intentional compatible BYO-Ghidra setup.
   - `.pi/extensions/woodchipper-rea.ts` registers REA directly with Pi and exports `GHIDRA_INSTALL_DIR`, `JAVA_HOME`, and `GHIDRA_HEADLESS_MAXMEM` automatically. The repository intentionally has no root `.mcp.json`, so opening it in Claude Code does not register REA there.
-  - `mise run doctor` (`pnpm run doctor`) verifies `skill:identity` and all 9 `ghidra` provider checks (`"healthy": true`, `"environment_healthy": true`); project tests verify Pi's in-process MCP registration without requiring a user-global Pi MCP entry.
+  - `mise run doctor` (`pnpm run doctor`) scopes readiness to the pinned `ghidra` provider. REA's personal `reverse-engineer-anything` skill identity is intentionally out of scope because Woodchipper disables global skills and loads its project-local `woodchipper-*` pack; project tests validate that pack and Pi's in-process MCP registration.
 
 ---
 
@@ -111,11 +111,12 @@ woodchipper
 ### Run from Source Repository (`./woodchipper` or `mise`)
 
 ```bash
-# 1. Single-command post-clone launcher (auto-trusts mise.toml, runs first-time setup
-#    if needed, prompts for workspace up front, and opens the Woodchipper TUI)
+# 1. Single-command post-clone launcher (auto-trusts mise.toml, installs the pinned
+#    Ghidra provider and harness if needed, prompts for a workspace, and opens the TUI)
 ./woodchipper           # or: mise run start / pnpm start
 
-# Or run the build step explicitly beforehand (requires Docker with Buildx)
+# Or run the build step explicitly beforehand (requires Docker with Buildx plus
+# unzip/make/a host C++ compiler for Ghidra's native decompiler)
 mise trust
 mise run setup          # or: pnpm run setup
 
@@ -140,7 +141,7 @@ mise run ctl -- send woodchipper "Triage /bin/ls" --wait
 ./woodchipper clean status
 ./woodchipper clean cache       # or: mise run clean / /clean in the TUI
 
-# 7. Run validation, unit/integration tests (40 tests), and the 28-mutant security/logic mutation suite
+# 7. Run validation, unit/integration tests (50 tests), and the 28-mutant security/logic mutation suite
 mise run validate       # or: pnpm run validate
 mise run test           # or: pnpm test
 mise run test:mutate    # or: pnpm run test:mutate

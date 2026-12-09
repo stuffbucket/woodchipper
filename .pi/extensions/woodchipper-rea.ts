@@ -440,6 +440,17 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 	const projectRoot = resolveProjectRoot();
 	ensureWorkspacesRootGitignored(projectRoot);
 	const ledger = new EvidenceLedger(projectRoot);
+	const selectTargetWorkspace = (targetPath: string) => {
+		const resolvedTarget = path.resolve(targetPath);
+		const currentTarget = ledger.getData().targetPath;
+		const boundTarget = currentTarget ? path.resolve(currentTarget) : undefined;
+		const canBindNamedWorkspace =
+			process.env.WOODCHIPPER_WORKSPACE_MODE === "named" &&
+			(!boundTarget || boundTarget === resolvedTarget);
+		return canBindNamedWorkspace
+			? ledger.bindTargetPath(resolvedTarget)
+			: ledger.setTargetWorkspace(resolvedTarget);
+	};
 	let lastUserPromptSeen = "";
 	let lastPlaybookSeen = "triage-and-feature-trace";
 	let lastSubSkillSeen = "woodchipper-native";
@@ -705,7 +716,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 			const result = runStaticTriage(params.path, baseDir);
 			let workspaceInfo: ReturnType<typeof ledger.setTargetWorkspace> | undefined;
 			if (result.exists) {
-				workspaceInfo = ledger.setTargetWorkspace(result.resolvedPath);
+				workspaceInfo = selectTargetWorkspace(result.resolvedPath);
 			}
 			const markdown = formatStaticTriageMarkdown(result);
 			if (workspaceInfo) {
@@ -844,7 +855,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 			const triage = runStaticTriage(targetPath, ctx.cwd || projectRoot);
 			const triageMarkdown = formatStaticTriageMarkdown(triage);
 			if (triage.exists) {
-				ledger.setTargetWorkspace(triage.resolvedPath);
+				selectTargetWorkspace(triage.resolvedPath);
 				ledger.writeTriageMap(triageMarkdown);
 			}
 			const prompt = [
@@ -858,7 +869,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 				`3. Record verified findings in \`woodchipper_ledger\` (which automatically writes \`${ledger.getReportPath()}\`) and deliver a Three-Bucket Triage Map (Observations with \`ev_*\` & addresses, Inferences with confidence & competing explanations, and Unknowns).`,
 			].join("\n");
 
-			pi.sendUserMessage(prompt);
+			await pi.sendUserMessage(prompt);
 		},
 	});
 
@@ -876,7 +887,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 			const triage = runStaticTriage(targetPath, ctx.cwd || projectRoot);
 			const triageMarkdown = formatStaticTriageMarkdown(triage);
 			if (triage.exists) {
-				ledger.setTargetWorkspace(triage.resolvedPath);
+				selectTargetWorkspace(triage.resolvedPath);
 				ledger.writeTriageMap(triageMarkdown);
 			}
 
@@ -891,7 +902,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 				`3. Record each hop in \`woodchipper_ledger\` (saved to \`${ledger.getReportPath()}\`) and output a Step-by-Step Hop Table (\`Hop # | Layer | Function/Module | Address/Node ID | Evidence ID | Transformation/Side Effect\`) followed by separated Observations, Inferences, and Unknowns.`,
 			].join("\n");
 
-			pi.sendUserMessage(prompt);
+			await pi.sendUserMessage(prompt);
 		},
 	});
 
@@ -906,7 +917,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 			const triage = runStaticTriage(targetPath, ctx.cwd || projectRoot);
 			const triageMarkdown = formatStaticTriageMarkdown(triage);
 			if (triage.exists) {
-				ledger.setTargetWorkspace(triage.resolvedPath);
+				selectTargetWorkspace(triage.resolvedPath);
 				ledger.writeTriageMap(triageMarkdown);
 			}
 			const prompt = [
@@ -920,7 +931,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 				`3. Cite every behavioral requirement with \`[Evidence: <evidence_id> @ <address/node_id>]\` and mark any unverified branch with \`[UNKNOWN: <reason & next probe>]\` in \`woodchipper_ledger\` (\`${ledger.getReportPath()}\`).`,
 			].join("\n");
 
-			pi.sendUserMessage(prompt);
+			await pi.sendUserMessage(prompt);
 		},
 	});
 
@@ -935,7 +946,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 			const triage = runStaticTriage(targetPath, ctx.cwd || projectRoot);
 			const triageMarkdown = formatStaticTriageMarkdown(triage);
 			if (triage.exists) {
-				ledger.setTargetWorkspace(triage.resolvedPath);
+				selectTargetWorkspace(triage.resolvedPath);
 				ledger.writeTriageMap(triageMarkdown);
 			}
 			const prompt = [
@@ -950,7 +961,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 				`4. Never report an unverified static hypothesis as a confirmed vulnerability—log each candidate in \`woodchipper_ledger\` (\`${ledger.getReportPath()}\`) with Source (\`evidence_id\` + address), Sink (\`evidence_id\` + address), Observed Guards, Status (\`Observation\` vs \`Inference\`), and Minimal Controlled Validation Step.`,
 			].join("\n");
 
-			pi.sendUserMessage(prompt);
+			await pi.sendUserMessage(prompt);
 		},
 	});
 
@@ -1032,7 +1043,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 			const triage = runStaticTriage(trimmed, ctx.cwd || projectRoot);
 			if (triage.exists) {
 				const triageMarkdown = formatStaticTriageMarkdown(triage);
-				ledger.setTargetWorkspace(triage.resolvedPath);
+				selectTargetWorkspace(triage.resolvedPath);
 				ledger.writeTriageMap(triageMarkdown);
 				const prompt = [
 					`Guided Appliance Intake for \`${triage.resolvedPath}\` (isolated workspace: \`${ledger.getWorkspaceDir()}\`):`,
@@ -1044,11 +1055,11 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 					`2. Explain what this artifact is, how it is built, and its main capabilities in clear, accessible English (citing \`ev_*\` IDs and addresses, saved to \`${ledger.getReportPath()}\`).`,
 					"3. Propose **3 concrete next-step options** the user can pick from (e.g., (A) Trace a specific feature/button, (B) Check network/telemetry/IPC behavior, (C) Run a security audit or clean-room spec).",
 				].join("\n");
-				pi.sendUserMessage(prompt);
+				await pi.sendUserMessage(prompt);
 				return;
 			}
 
-			pi.sendUserMessage(trimmed);
+			await pi.sendUserMessage(trimmed);
 		},
 	});
 
@@ -1437,7 +1448,7 @@ export default function woodchipperReaExtension(pi: ExtensionAPI) {
 		if (detectedPath) {
 			const autoTriage = runStaticTriage(detectedPath, baseDir);
 			if (autoTriage.exists) {
-				ledger.setTargetWorkspace(autoTriage.resolvedPath);
+				selectTargetWorkspace(autoTriage.resolvedPath);
 				autoTriagedMarkdown = formatStaticTriageMarkdown(autoTriage);
 				ledger.writeTriageMap(autoTriagedMarkdown);
 			}

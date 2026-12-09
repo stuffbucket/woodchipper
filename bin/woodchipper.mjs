@@ -27,18 +27,26 @@ import {
 	inspectDiskAndResourceUsage,
 	runWoodchipperClean,
 } from "../.pi/extensions/lib/disk-hygiene.ts";
-import { resolveReaProviderEnv } from "../.pi/extensions/lib/triage.ts";
+import {
+	extractExistingTargetPathFromPrompt,
+	resolveReaProviderEnv,
+} from "../.pi/extensions/lib/triage.ts";
+import {
+	defaultGhidraInstallDir,
+	isGhidraInstallReady,
+} from "../scripts/install-ghidra.mjs";
+import { isPiOverlayCurrent } from "../scripts/pi-overlay-stamp.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 
-export function resolvePiCommand() {
+export function resolvePiCommand(projectRoot = PROJECT_ROOT) {
 	if (process.env.WOODCHIPPER_PI_BIN && fs.existsSync(process.env.WOODCHIPPER_PI_BIN)) {
 		return { command: process.env.WOODCHIPPER_PI_BIN, prefixArgs: [], source: "WOODCHIPPER_PI_BIN" };
 	}
 
 	const auditedCli = path.join(
-		PROJECT_ROOT,
+		projectRoot,
 		".woodchipper",
 		"pi",
 		"packages",
@@ -51,7 +59,7 @@ export function resolvePiCommand() {
 		return { command: process.execPath, prefixArgs: [auditedCli], source: "audited .woodchipper/pi build" };
 	}
 
-	const submoduleCli = path.join(PROJECT_ROOT, "vendor", "pi", "packages", "coding-agent", "dist", "bundle", "cli.js");
+	const submoduleCli = path.join(projectRoot, "vendor", "pi", "packages", "coding-agent", "dist", "bundle", "cli.js");
 	if (fs.existsSync(submoduleCli)) {
 		return { command: process.execPath, prefixArgs: [submoduleCli], source: "vendor/pi fallback build" };
 	}
@@ -69,14 +77,31 @@ export function isHarnessInitialized(projectRoot = PROJECT_ROOT) {
 		fs.existsSync(path.join(projectRoot, "vendor", "pi", "package.json")) &&
 		fs.existsSync(path.join(projectRoot, "vendor", "gliner-runner", "packages", "onnx-runner", "package.json"));
 	const hasNodeModules = fs.existsSync(path.join(projectRoot, "node_modules", "rea-agents", "package.json"));
-	const piCmd = resolvePiCommand();
-	const hasPiRuntime = piCmd.source !== "PATH" || fs.existsSync(piCmd.command);
+	const piCmd = resolvePiCommand(projectRoot);
+	const hasPiRuntime =
+		piCmd.source === "WOODCHIPPER_PI_BIN" ||
+		(piCmd.source === "audited .woodchipper/pi build" && isPiOverlayCurrent(projectRoot));
 	return hasSubmodules && hasNodeModules && hasPiRuntime;
 }
 
+export function ensureGhidraProvisioned(projectRoot = PROJECT_ROOT, env = process.env) {
+	if (env.WOODCHIPPER_SKIP_GHIDRA_INSTALL === "1") return false;
+	const installDir = env.GHIDRA_INSTALL_DIR || defaultGhidraInstallDir();
+	if (isGhidraInstallReady(installDir)) return false;
+	console.error(`[woodchipper] Installing pinned Ghidra 12.1.4 provider at ${installDir}...`);
+	execFileSync(process.execPath, [path.join(projectRoot, "scripts", "install-ghidra.mjs")], {
+		cwd: projectRoot,
+		stdio: "inherit",
+		env,
+	});
+	return true;
+}
+
 export function ensureHarnessBootstrapped(projectRoot = PROJECT_ROOT, env = process.env) {
-	if (env.WOODCHIPPER_SKIP_AUTO_SETUP === "1" || isHarnessInitialized(projectRoot)) {
-		return false;
+	if (env.WOODCHIPPER_SKIP_AUTO_SETUP === "1") return false;
+	const installedGhidra = ensureGhidraProvisioned(projectRoot, env);
+	if (isHarnessInitialized(projectRoot)) {
+		return installedGhidra;
 	}
 	if (
 		!fs.existsSync(path.join(projectRoot, "vendor", "pi", "package.json")) ||
@@ -89,7 +114,7 @@ export function ensureHarnessBootstrapped(projectRoot = PROJECT_ROOT, env = proc
 			env,
 		});
 	}
-	if (!fs.existsSync(path.join(projectRoot, "node_modules", "rea-agents", "package.json"))) {
+	if (!isHarnessInitialized(projectRoot)) {
 		console.error("[woodchipper] First-run setup detected: running pnpm run setup...");
 		execFileSync("pnpm", ["run", "setup"], {
 			cwd: projectRoot,
@@ -98,7 +123,7 @@ export function ensureHarnessBootstrapped(projectRoot = PROJECT_ROOT, env = proc
 		});
 		return true;
 	}
-	return false;
+	return installedGhidra;
 }
 
 /**
@@ -127,9 +152,18 @@ export function extractWorkspaceCliFlag(userArgs) {
  * Initialize and activate the isolated target workspace up front (`workspaces/<slug>/`),
  * ensuring `workspaces/.gitignore` (`*`) is present and `workspaces/ACTIVE_WORKSPACE` is set.
  */
-export function initializeActiveWorkspace(workspaceInput, projectRoot = PROJECT_ROOT) {
+export function initializeActiveWorkspace(
+	workspaceInput,
+	projectRoot = PROJECT_ROOT,
+	targetBaseDir = process.cwd(),
+) {
 	const workspacesRoot = ensureWorkspacesRootGitignored(projectRoot);
-	const slug = deriveWorkspaceSlug(workspaceInput || "default");
+	const input = String(workspaceInput || "default").trim() || "default";
+	const isTargetPath =
+		input !== "default" &&
+		(input.includes("/") || input.includes("\\") || fs.existsSync(path.resolve(targetBaseDir, input)));
+	const targetPath = isTargetPath ? path.resolve(targetBaseDir, input) : undefined;
+	const slug = deriveWorkspaceSlug(targetPath ?? input);
 	const workspaceDir = path.join(workspacesRoot, slug);
 	const sessionDir = path.join(workspaceDir, "sessions");
 	try {
@@ -139,7 +173,13 @@ export function initializeActiveWorkspace(workspaceInput, projectRoot = PROJECT_
 		// Ignore on read-only filesystems
 	}
 	process.env.WOODCHIPPER_WORKSPACE = slug;
-	return { slug, workspaceDir, sessionDir };
+	process.env.WOODCHIPPER_WORKSPACE_MODE = targetPath ? "target" : input === "default" ? "default" : "named";
+	if (targetPath) {
+		process.env.WOODCHIPPER_TARGET_PATH = targetPath;
+	} else {
+		delete process.env.WOODCHIPPER_TARGET_PATH;
+	}
+	return { slug, workspaceDir, sessionDir, targetPath };
 }
 
 /**
@@ -190,9 +230,13 @@ async function promptWorkspaceUpFront(projectRoot = PROJECT_ROOT) {
  * and `--skill` explicitly so `woodchipper` works even if launched from another cwd
  * (Pi deduplicates extension and skill paths via `path.resolve`).
  */
+export function resolveWorkspaceSource(workspaceArg, env = process.env) {
+	return workspaceArg || env.WOODCHIPPER_TARGET_PATH || env.WOODCHIPPER_WORKSPACE || "default";
+}
+
 export function buildWoodchipperPiArgs(userArgs, modeOverride) {
 	const { workspaceArg, remainingArgs } = extractWorkspaceCliFlag(userArgs);
-	const workspaceSource = workspaceArg || process.env.WOODCHIPPER_WORKSPACE || "default";
+	const workspaceSource = resolveWorkspaceSource(workspaceArg);
 	const { sessionDir } = initializeActiveWorkspace(workspaceSource, PROJECT_ROOT);
 
 	const baseArgs = [
@@ -238,6 +282,16 @@ export function buildWoodchipperPiArgs(userArgs, modeOverride) {
 	);
 
 	return [...baseArgs, ...normalizedUserArgs];
+}
+
+export function childStdioForSubcommand(subcommand) {
+	return subcommand === "ask" ? ["ignore", "inherit", "inherit"] : "inherit";
+}
+
+export function childExitCode(code, signal) {
+	if (Number.isInteger(code)) return code;
+	const signalNumber = signal ? os.constants.signals[signal] : undefined;
+	return Number.isInteger(signalNumber) ? 128 + signalNumber : 1;
 }
 
 function attachChildErrorHandler(child, command) {
@@ -300,8 +354,8 @@ function runDaemonMode(extraArgs) {
 	process.on("SIGINT", () => forwardSignal("SIGINT"));
 	process.on("SIGTERM", () => forwardSignal("SIGTERM"));
 
-	child.on("exit", (code) => {
-		process.exit(code ?? 0);
+	child.on("exit", (code, signal) => {
+		process.exit(childExitCode(code, signal));
 	});
 }
 
@@ -373,6 +427,10 @@ Usage:
 
 	const isTuiLaunch = sub !== "rpc" && sub !== "ask" && !argv.includes("--print") && !argv.includes("-p");
 	const { workspaceArg } = extractWorkspaceCliFlag(argv);
+	if (sub === "ask" && !workspaceArg && !process.env.WOODCHIPPER_WORKSPACE) {
+		const detectedTarget = extractExistingTargetPathFromPrompt(argv.slice(1).join(" "), process.cwd());
+		if (detectedTarget) initializeActiveWorkspace(detectedTarget, PROJECT_ROOT);
+	}
 	if (
 		isTuiLaunch &&
 		!workspaceArg &&
@@ -398,13 +456,16 @@ Usage:
 
 	const child = spawn(piCmd.command, [...piCmd.prefixArgs, ...piArgs], {
 		cwd: PROJECT_ROOT,
-		stdio: "inherit",
+		// `ask` already gets its complete prompt from argv. Giving Pi an inherited
+		// non-TTY pipe makes it wait for EOF before running that prompt, so detach
+		// stdin for one-shot asks while preserving piped input for raw Pi modes.
+		stdio: childStdioForSubcommand(sub),
 		env: resolveReaProviderEnv(process.env, PROJECT_ROOT),
 	});
 	attachChildErrorHandler(child, piCmd.command);
 
-	child.on("exit", (code) => {
-		process.exit(code ?? 0);
+	child.on("exit", (code, signal) => {
+		process.exit(childExitCode(code, signal));
 	});
 }
 

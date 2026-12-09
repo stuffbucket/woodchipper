@@ -208,7 +208,7 @@ export default async function woodchipperMaximalExtension(
 		);
 
 		if (lastUserPromptText && typeof pi.sendUserMessage === "function") {
-			pi.sendUserMessage(lastUserPromptText);
+			await pi.sendUserMessage(lastUserPromptText, { deliverAs: "followUp" });
 		}
 	});
 

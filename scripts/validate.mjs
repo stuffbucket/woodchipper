@@ -165,8 +165,10 @@ if (!fs.existsSync(overrideManifestPath)) {
   }
 
   const setup = packageJson.scripts?.setup ?? ''
-  const overrideBuild = 'node scripts/build-vendor-overrides.mjs'
-  if (setup.indexOf(overrideBuild) === -1 || setup.indexOf(overrideBuild) > setup.indexOf('pnpm install')) {
+  const setupSource = fs.readFileSync(path.join(ROOT, 'scripts', 'setup.mjs'), 'utf8')
+  const overrideBuildIndex = setupSource.indexOf('build-vendor-overrides.mjs')
+  const installIndex = setupSource.indexOf('["install", "--frozen-lockfile"]')
+  if (setup !== 'node scripts/setup.mjs' || overrideBuildIndex === -1 || overrideBuildIndex > installIndex) {
     fail('setup must build local dependency overrides before pnpm install')
   } else {
     ok('Temporary dependency overrides are isolated, SHA-pinned, and built before install')
@@ -234,6 +236,11 @@ const requiredHarnessFiles = [
   'scripts/build-harness.mjs',
   'scripts/build-vendor-overrides.mjs',
   'scripts/build-pi-overlay.mjs',
+  'scripts/install-ghidra.mjs',
+  'scripts/ghidra-release.json',
+  'scripts/doctor.mjs',
+  'scripts/setup.mjs',
+  'scripts/pi-overlay-stamp.mjs',
   'vendor/overrides/Dockerfile',
   'vendor/overrides/pi-audit.json',
   'vendor/pi/package.json',

@@ -1,3 +1,4 @@
+# typed: strict
 # frozen_string_literal: true
 
 # Homebrew formula template for woodchipper.
@@ -7,7 +8,7 @@
 # Do not commit real versions or archive digests to this template.
 
 class Woodchipper < Formula
-  desc "Reverse-engineering Pi agent harness, skill pack, playbooks, and REA/GLiNER appliance"
+  desc "Reverse-engineering Pi harness, skills, playbooks, and REA appliance"
   homepage "https://github.com/stuffbucket/woodchipper"
   url "https://github.com/stuffbucket/woodchipper/releases/download/vPLACEHOLDER_VERSION/woodchipper-vPLACEHOLDER_VERSION.tar.gz"
   version "PLACEHOLDER_VERSION"
@@ -19,12 +20,41 @@ class Woodchipper < Formula
     strategy :github_latest
   end
 
+  depends_on "pnpm" => :build
+  depends_on "unzip" => :build
   depends_on "node"
+  depends_on "openjdk@21"
+
+  on_linux do
+    depends_on "gcc" => :build
+    depends_on "make" => :build
+  end
+
+  resource "ghidra" do
+    url "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip"
+    sha256 "ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db"
+  end
 
   def install
-    libexec.install Dir["*"]
-    bin.install_symlink libexec/"bin/woodchipper.mjs" => "woodchipper"
-    bin.install_symlink libexec/"scripts/woodchipper-ctl.mjs" => "woodchipper-ctl"
+    libexec.install buildpath.children
+    libexec.install buildpath/".pi", buildpath/".claude", buildpath/".claude-plugin", buildpath/".pnpmfile.cjs"
+    ghidra_dir = libexec/"ghidra_12.1.4_PUBLIC"
+    cd libexec do
+      ENV["WOODCHIPPER_RELEASE_SOURCE"] = "1"
+      ENV["WOODCHIPPER_GHIDRA_ARCHIVE"] = resource("ghidra").cached_download
+      ENV["GHIDRA_INSTALL_DIR"] = ghidra_dir
+      system formula_opt_bin("node")/"node", "scripts/install-ghidra.mjs"
+      system formula_opt_bin("pnpm")/"pnpm", "install", "--frozen-lockfile", "--prod", "--filter",
+             "@stuffbucket/woodchipper"
+      system formula_opt_bin("node")/"node", "scripts/build-pi-overlay.mjs"
+    end
+
+    runtime_env = Language::Java.overridable_java_home_env("21").merge(
+      "GHIDRA_INSTALL_DIR"              => ghidra_dir.to_s,
+      "WOODCHIPPER_SKIP_GHIDRA_INSTALL" => "1",
+    )
+    (bin/"woodchipper").write_env_script libexec/"bin/woodchipper.mjs", runtime_env
+    (bin/"woodchipper-ctl").write_env_script libexec/"scripts/woodchipper-ctl.mjs", runtime_env
   end
 
   def caveats
@@ -36,6 +66,8 @@ class Woodchipper < Formula
   end
 
   test do
+    assert_path_exists libexec/".pi/SYSTEM.md"
+    assert_match "Woodchipper Pi Reverse-Engineering Harness", shell_output("#{bin}/woodchipper --help")
     output = shell_output("#{bin}/woodchipper-ctl peers --json")
     assert_match "[", output
   end

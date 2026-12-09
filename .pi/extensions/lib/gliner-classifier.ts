@@ -428,14 +428,14 @@ function initialToolsForRouting(playbook: PlaybookId, subSkill: WoodchipperSubSk
 	}
 	if (subSkill === "woodchipper-audit" || playbook === "security-and-vr") {
 		return [
-			'inspect_binary_layout({ path: "<target>", detail: "summary" })',
+			'woodchipper_triage({ path: "<target>" })',
 			"inspect_recorded_crash({ path: ... })",
 			"compare_functions({ ... })",
 			"list_unknowns({})",
 		];
 	}
 	return [
-		'inspect_binary_layout({ path: "<target>", detail: "summary" })',
+		'woodchipper_triage({ path: "<target>" })',
 		'inspect_go_binary({ path: "<target>" })',
 		'inspect_rust_binary({ path: "<target>" })',
 		"open_binary({ path: \"<target>\" }) -> search_strings / search_procedures -> analyze_function",
@@ -922,7 +922,7 @@ export function assessExpertiseAndMethodologyFeedback(userPrompt: string): Exper
 		!/\b(after\s+static|already\s+triaged|static\s+first)\b/i.test(lower)
 	) {
 		methodologyAdvisories.push(
-			"Proactive Feedback (Static-Before-Dynamic): The user asked for runtime execution or dynamic hooking. Push back constructively: run fast target-free static reconnaissance (`woodchipper_triage`, `inspect_binary_layout`, `inspect_electron_fuses`, `search_strings`) FIRST to map entry points and check anti-debug/fuse restrictions before executing or attaching to the target.",
+			"Proactive Feedback (Static-Before-Dynamic): The user asked for runtime execution or dynamic hooking. Push back constructively: run fast format-aware static reconnaissance (`woodchipper_triage`, then applicable target-free inspectors, `inspect_electron_fuses`, or `search_strings`) FIRST to map entry points and check anti-debug/fuse restrictions before executing or attaching to the target.",
 		);
 	}
 

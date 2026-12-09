@@ -429,6 +429,12 @@ test("woodchipperMaximalExtension automatically fails over to next resilient mod
 		provider: "maximal",
 		id: "claude-sonnet-5-5-20260301",
 	});
-	assert.ok(state.sentMessages.some((m) => m.userMessage === "Triage /bin/ls and check its Mach-O segments"));
+	assert.ok(
+		state.sentMessages.some(
+			(m) =>
+				m.userMessage === "Triage /bin/ls and check its Mach-O segments" &&
+				m.options?.deliverAs === "followUp",
+		),
+	);
 	assert.ok(typeof selectNextFallbackModel === "function");
 });

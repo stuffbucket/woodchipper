@@ -78,15 +78,16 @@ jobs:
           node scripts/build-vendor-overrides.mjs
           pnpm install --frozen-lockfile --registry="$PNPM_CONFIG_REGISTRY"
           node scripts/validate.mjs
+          node scripts/setup.mjs --write-release-manifest RELEASE_SOURCE.json
 
           mkdir -p dist/release
           ARCHIVE="woodchipper-v${VERSION}.tar.gz"
-          tar --exclude='.pi/flow' --exclude='.git' -czf "dist/release/${ARCHIVE}" \
+          tar --exclude='.pi/flow' --exclude='.git' --exclude='*/.git' -czf "dist/release/${ARCHIVE}" \
             bin .pi .claude .claude-plugin skills playbooks scripts \
-            vendor/MANIFEST.json vendor/overrides/manifest.json vendor/overrides/pi-audit.json \
-            vendor/rea vendor/rea-prompts vendor/pi/package.json vendor/pi/packages/coding-agent \
+            vendor/MANIFEST.json vendor/overrides/manifest.json vendor/overrides/pi-audit.json vendor/overrides/packages \
+            vendor/rea vendor/rea-prompts vendor/pi \
             vendor/gliner-runner/packages/onnx-runner woodchipper package.json pnpm-lock.yaml \
-            pnpm-workspace.yaml .pnpmfile.cjs mise.toml CLAUDE.md AGENTS.md README.md CHANGELOG.md LICENSE
+            pnpm-workspace.yaml .pnpmfile.cjs mise.toml RELEASE_SOURCE.json CLAUDE.md AGENTS.md README.md CHANGELOG.md LICENSE
 
           (cd dist/release && sha256sum "${ARCHIVE}" > SHA256SUMS)
           node scripts/render-homebrew-formula.mjs \

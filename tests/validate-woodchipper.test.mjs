@@ -48,7 +48,7 @@ test('all 5 multi-agent workflows exist and begin with a pure literal meta expor
   }
 })
 
-test('MCP and runtime hooks remain owned by project-local Pi configuration', () => {
+test('MCP and runtime hooks remain owned by project-local Pi configuration', async () => {
   for (const rel of [
     '.mcp.json',
     '.claude/settings.json',
@@ -77,6 +77,18 @@ test('MCP and runtime hooks remain owned by project-local Pi configuration', () 
   const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
   assert.equal(packageJson.files.includes('.mcp.json'), false)
   assert.doesNotMatch(packageJson.scripts.doctor, /--client\s+(?:claude_code|pi)/)
+  assert.doesNotMatch(packageJson.scripts.doctor, /--skill/)
+
+  const { projectScopedDoctorReport } = await import(path.join(ROOT, 'scripts', 'doctor.mjs'))
+  const scopedDoctor = projectScopedDoctorReport({
+    healthy: true,
+    scope: { mode: 'explicit', providers: ['ghidra'], skill: false },
+    scope_checks: [{ name: 'ghidra', ok: true, classification: 'healthy' }],
+    informational_checks: [{ name: 'skill:identity', ok: false, classification: 'config_drift' }],
+    identity: { cli_package_version: '6.7.0', catalog: { counts: { mcp_tools: 207 } } }
+  })
+  assert.equal(scopedDoctor.healthy, true)
+  assert.doesNotMatch(JSON.stringify(scopedDoctor), /config_drift|skill:identity/)
 })
 
 test('temporary proxy-gap packages stay isolated as Docker-built submodule overrides', () => {
@@ -86,10 +98,12 @@ test('temporary proxy-gap packages stay isolated as Docker-built submodule overr
     workspaceConfig,
     /^packages:\n  - site\n\npnpmfile: \.pnpmfile\.cjs\n\noverrides:\n  # jose v6\.2\.13 source SHA 316b7f2cb41b8377515d9cc2e81e03f8e50ee935\n  jose: link:vendor\/overrides\/packages\/jose\n  # fast-uri v3\.1\.9 source SHA 0def70338a0fa2f12a10c83ae8eafc2139ae9a07\n  fast-uri: link:vendor\/overrides\/packages\/fast-uri\n  # GHSA-mrhx-c7xc-m3w5 is fixed in zod >=4\.6\.6; 4\.6\.7 is mirrored by the proxy\.\n  zod: 4\.6\.7\n\nallowBuilds:\n  frida: true\n$/
   )
-  assert.ok(
-    packageJson.scripts.setup.indexOf('node scripts/build-vendor-overrides.mjs') <
-      packageJson.scripts.setup.indexOf('pnpm install')
-  )
+  assert.equal(packageJson.scripts.setup, 'node scripts/setup.mjs')
+  const setupScript = fs.readFileSync(path.join(ROOT, 'scripts', 'setup.mjs'), 'utf8')
+  assert.ok(setupScript.indexOf('const releaseSource =') < setupScript.indexOf('await installGhidra()'))
+  assert.ok(setupScript.indexOf('await installGhidra()') < setupScript.indexOf('build-vendor-overrides.mjs'))
+  assert.ok(setupScript.indexOf('build-vendor-overrides.mjs') < setupScript.indexOf('["install", "--frozen-lockfile"]'))
+  assert.match(setupScript, /verifyReleaseSourceManifest/)
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'overrides', 'manifest.json'), 'utf8'))
   assert.equal(manifest.temporary, true)
@@ -147,6 +161,11 @@ test('Pi build uses a separate exact audit overlay without modifying the submodu
   assert.match(builder, /fs\.cpSync\(sourceRoot, outputRoot/)
   assert.match(builder, /fs\.rmSync\(path\.join\(outputRoot, "package-lock\.json"\)/)
   assert.match(builder, /\["run", "build:offline"\]/)
+  assert.match(builder, /sendUserMessage\(content, options\): Promise<void>/)
+  assert.match(builder, /throw err;/)
+  assert.match(builder, /WOODCHIPPER_RELEASE_SOURCE/)
+  assert.match(builder, /verifyReleaseSourceManifest\(ROOT\)/)
+  assert.match(builder, /writePiOverlayStamp\(ROOT\)/)
   assert.doesNotMatch(builder, /npm_config_replace_registry_host/)
   assert.doesNotMatch(builder, /writeFileSync\([^\n]*vendor["', ]+pi/)
 
@@ -168,6 +187,9 @@ test('Pi build uses a separate exact audit overlay without modifying the submodu
 
   const releaseWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8')
   assert.doesNotMatch(releaseWorkflow, /build-pi-overlay\.mjs/)
+  assert.match(releaseWorkflow, /setup\.mjs --write-release-manifest RELEASE_SOURCE\.json/)
+  assert.match(releaseWorkflow, /vendor\/rea vendor\/rea-prompts vendor\/pi/)
+  assert.match(releaseWorkflow, /vendor\/overrides\/packages/)
   assert.doesNotMatch(releaseWorkflow, /environment:\s*release/)
 
   const launcher = fs.readFileSync(path.join(ROOT, 'bin', 'woodchipper.mjs'), 'utf8')
@@ -286,6 +308,15 @@ test('supply chain, CodeQL language picker, Dependabot, and Homebrew formula ren
   const rendered = renderFormula({ template, version: '1.0.0', digests: sums })
   assert.match(rendered, /url "https:\/\/github\.com\/stuffbucket\/woodchipper\/releases\/download\/v1\.0\.0\/woodchipper-v1\.0\.0\.tar\.gz"/)
   assert.match(rendered, new RegExp(`sha256 "${'a'.repeat(64)}"`))
+  assert.match(rendered, /libexec\.install buildpath\.children/)
+  assert.match(rendered, /libexec\.install buildpath\/"\.pi", buildpath\/"\.claude", buildpath\/"\.claude-plugin"/)
+  assert.match(rendered, /assert_path_exists libexec\/"\.pi\/SYSTEM\.md"/)
+  assert.match(rendered, /depends_on "pnpm" => :build/)
+  assert.match(rendered, /depends_on "openjdk@21"/)
+  assert.match(rendered, /resource "ghidra"/)
+  assert.match(rendered, /ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db/)
+  assert.match(rendered, /scripts\/install-ghidra\.mjs/)
+  assert.match(rendered, /scripts\/build-pi-overlay\.mjs/)
 
   const dependabot = fs.readFileSync(path.join(ROOT, '.github', 'dependabot.yml'), 'utf8')
   assert.match(dependabot, /package-ecosystem: github-actions/)

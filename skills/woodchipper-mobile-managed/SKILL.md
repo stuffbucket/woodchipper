@@ -31,7 +31,7 @@ bundles, and PyInstaller or archive containers.
 - **Flutter APKs (Built-in Static):**
   - Call `identify_flutter_build` and `inspect_dart_aot` (`detail: "summary"`) directly on the APK (no Flutter SDK needed) to recover Dart snapshot hashes, per-ABI `libapp.so`/`libflutter.so` digests, and engine build provenance.
 - **Unity IL2CPP (`GameAssembly.dll` / `libil2cpp.so` + `global-metadata.dat`):**
-  - Open `GameAssembly.dll` or `libil2cpp.so` with `open_binary` and correlate recovered string literals and symbol names (`search_strings`, `list_names`, `inspect_binary_layout`) against `global-metadata.dat`.
+  - Open `GameAssembly.dll` or `libil2cpp.so` with `open_binary` and correlate recovered string literals and symbol names (`search_strings`, `list_names`; `inspect_binary_layout` only with `REA_PWNTOOLS_PYTHON` configured on Linux x64 when the native payload is supported ELF64 x86-64) against `global-metadata.dat`.
 - **Godot PCK Archives (Built-in Static v2, v3, v4):**
   - Call `open_binary` then `inspect_artifact` (`detail: "summary"`), or CLI `inspect-artifact --detail summary --evidence_output PATH` (which also detects embedded EOF-trailer PCKs). Page via `inspect_analysis_view` (`kind: "inventory"`).
 

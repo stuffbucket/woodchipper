@@ -73,7 +73,7 @@ Return only verified Observations (with evidence_id and file/range location), In
     prompt: `Target: ${target}
 Use REA with detail: "summary" first to map the structural layout of ${target}:
 - For JS/Electron: analyze_javascript_application (detail: "summary") + inspect_analysis_view module pages.
-- For ELF/Mach-O/PE: inspect_binary_layout (detail: "summary") or open_binary + inspect_macho (detail: "summary") / binary_overview.
+- With REA_PWNTOOLS_PYTHON configured on Linux x64, for ELF64 x86-64: inspect_binary_layout (detail: "summary"). For PE: inspect_pe_resources / inspect_with_objdump. For Mach-O: open_binary + inspect_macho (detail: "summary").
 - For APK/Archive/Apple bundle: inspect_android_package, inspect_plist, or open_binary + inspect_artifact (detail: "summary").
 Never dump full multi-MB outputs into context. Return Observations, Inferences, Unknowns, and structural entry seeds.`,
   },

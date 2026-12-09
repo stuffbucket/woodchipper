@@ -22,7 +22,7 @@ And reorganizes them into a **dual-surface Pi reverse-engineering harness** (int
 
 ## Toolchain, Headless Ghidra, & Commands (`mise` + `pnpm`)
 
-This repository uses **`mise`** (`mise.toml`) and **`pnpm`** (`pnpm@12.11.2`, Node `24.22.1`, Python `3.12.15`, Temurin JDK `21.0.12+101.0.LTS`), with `rea-agents@6.7.0` installed locally via `pnpm` and headless Ghidra `12.1.4` configured at `~/.local/share/ghidra/ghidra_12.1.4_PUBLIC` (including the native macOS `arm64` Mach-O `decompile` binary). Submodules are exact SHA pins with adjacent semver comments in `.gitmodules`. Until the configured package proxy mirrors `jose@6.2.13` and `fast-uri@3.1.9`, setup builds their isolated `vendor/overrides/*` submodules in the purpose-built Docker container. It then copies immutable `vendor/pi` into `.woodchipper/pi`, excludes two unused example-only dependency roots with no proxy fix, applies the exact proxy-available audit fixes from `vendor/overrides/pi-audit.json`, builds offline, and requires a zero-finding npm audit; see `vendor/overrides/README.md`.
+This repository uses **`mise`** (`mise.toml`) and **`pnpm`** (`pnpm@12.11.2`, Node `24.22.1`, Python `3.12.15`, Temurin JDK `21.0.12+101.0.LTS`), with `rea-agents@6.7.0` installed locally via `pnpm` and the official checksum-pinned headless Ghidra `12.1.4` archive provisioned at `~/.local/share/ghidra/ghidra_12.1.4_PUBLIC` (building the host-native decompiler when needed, including macOS `arm64`). Submodules are exact SHA pins with adjacent semver comments in `.gitmodules`. Until the configured package proxy mirrors `jose@6.2.13` and `fast-uri@3.1.9`, setup builds their isolated `vendor/overrides/*` submodules in the purpose-built Docker container. It then copies immutable `vendor/pi` into `.woodchipper/pi`, excludes two unused example-only dependency roots with no proxy fix, applies the exact proxy-available audit fixes from `vendor/overrides/pi-audit.json`, builds offline, and requires a zero-finding npm audit; see `vendor/overrides/README.md`.
 
 ```bash
 # Single-command post-clone launcher (auto-trusts mise, runs first-time setup if needed, and opens the TUI)
@@ -43,7 +43,7 @@ mise run ctl -- status woodchipper
 mise run ctl -- halt woodchipper "Stop active flow"
 mise run ctl -- send woodchipper "Triage /path/to/binary" --wait
 
-# Run REA environment & backend readiness check (Ghidra 12.1.4 + Skill Identity) and end-to-end smoke check
+# Run REA environment & Ghidra 12.1.4 provider readiness check and end-to-end smoke check
 mise run doctor       # or: pnpm run doctor
 mise run smoke        # or: ./woodchipper smoke / pnpm run smoke
 
@@ -54,7 +54,7 @@ mise run clean        # or: pnpm run clean
 # Validate skills, workflows, Pi harness extensions, and vendor manifest
 mise run validate     # or: pnpm run validate
 
-# Run test suite (40 tests) and 28-mutant security/logic mutation suite
+# Run test suite (50 tests) and 28-mutant security/logic mutation suite
 mise run test         # or: pnpm test
 mise run test:mutate  # or: pnpm run test:mutate
 

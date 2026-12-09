@@ -4,6 +4,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writePiOverlayStamp } from "./pi-overlay-stamp.mjs";
+import { verifyReleaseSourceManifest } from "./setup.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -53,14 +55,23 @@ function verifySource(config) {
 		);
 	}
 
-	const commit = run("git", ["-C", sourceRoot, "rev-parse", "HEAD"], { capture: true }).trim();
-	if (commit !== config.source.commit) {
-		throw new Error(`${config.source.submodule} is at ${commit}, expected ${config.source.commit}`);
-	}
+	if (fs.existsSync(path.join(sourceRoot, ".git"))) {
+		const commit = run("git", ["-C", sourceRoot, "rev-parse", "HEAD"], { capture: true }).trim();
+		if (commit !== config.source.commit) {
+			throw new Error(`${config.source.submodule} is at ${commit}, expected ${config.source.commit}`);
+		}
 
-	const status = run("git", ["-C", sourceRoot, "status", "--porcelain"], { capture: true }).trim();
-	if (status) {
-		throw new Error(`${config.source.submodule} has local changes; refusing to stage an unpinned source tree`);
+		const status = run("git", ["-C", sourceRoot, "status", "--porcelain"], { capture: true }).trim();
+		if (status) {
+			throw new Error(`${config.source.submodule} has local changes; refusing to stage an unpinned source tree`);
+		}
+	} else if (
+		process.env.WOODCHIPPER_RELEASE_SOURCE !== "1" ||
+		!verifyReleaseSourceManifest(ROOT)
+	) {
+		throw new Error(
+			`${config.source.submodule} has no Git provenance; a verified RELEASE_SOURCE.json is required`,
+		);
 	}
 
 	return sourceRoot;
@@ -76,6 +87,52 @@ function copySource(sourceRoot, outputRoot) {
 			return !relative.split(path.sep).some((part) => part === ".git" || part === "node_modules" || part === "dist");
 		},
 	});
+}
+
+function replaceSourceExactly(outputRoot, relativePath, oldSource, newSource) {
+	const filePath = path.join(outputRoot, relativePath);
+	const source = fs.readFileSync(filePath, "utf8");
+	const first = source.indexOf(oldSource);
+	if (first === -1 || source.indexOf(oldSource, first + oldSource.length) !== -1) {
+		throw new Error(`Pi runtime overlay expected exactly one source match in ${relativePath}`);
+	}
+	fs.writeFileSync(filePath, source.replace(oldSource, newSource), "utf8");
+}
+
+/**
+ * Keep extension-triggered turns alive in print mode. Upstream Pi 1.4.0 exposes
+ * sendUserMessage() as fire-and-forget even though AgentSession already returns a
+ * Promise. Forwarding that Promise lets slash-command handlers await the nested
+ * turn before print mode disposes the extension runtime.
+ */
+function applyRuntimeSourceOverlay(outputRoot) {
+	const typesPath = "packages/coding-agent/src/core/extensions/types.ts";
+	replaceSourceExactly(
+		outputRoot,
+		typesPath,
+		`) => void;\n\nexport type AppendEntryHandler`,
+		`) => Promise<void>;\n\nexport type AppendEntryHandler`,
+	);
+	replaceSourceExactly(
+		outputRoot,
+		typesPath,
+		`\t): void;\n\n\t/** Append a custom entry`,
+		`\t): Promise<void>;\n\n\t/** Append a custom entry`,
+	);
+
+	replaceSourceExactly(
+		outputRoot,
+		"packages/coding-agent/src/core/extensions/loader.ts",
+		`\t\tsendUserMessage(content, options): void {\n\t\t\tassertActive();\n\t\t\truntime.sendUserMessage(content, options);\n\t\t},`,
+		`\t\tsendUserMessage(content, options): Promise<void> {\n\t\t\tassertActive();\n\t\t\treturn runtime.sendUserMessage(content, options);\n\t\t},`,
+	);
+
+	replaceSourceExactly(
+		outputRoot,
+		"packages/coding-agent/src/core/agent-session.ts",
+		`\t\t\t\tsendUserMessage: (content, options) => {\n\t\t\t\t\tthis.sendUserMessage(content, options).catch((err) => {\n\t\t\t\t\t\trunner.emitError({\n\t\t\t\t\t\t\textensionPath: "<runtime>",\n\t\t\t\t\t\t\tevent: "send_user_message",\n\t\t\t\t\t\t\terror: err instanceof Error ? err.message : String(err),\n\t\t\t\t\t\t});\n\t\t\t\t\t});\n\t\t\t\t},`,
+		`\t\t\t\tsendUserMessage: (content, options) =>\n\t\t\t\t\tthis.sendUserMessage(content, options).catch((err) => {\n\t\t\t\t\t\trunner.emitError({\n\t\t\t\t\t\t\textensionPath: "<runtime>",\n\t\t\t\t\t\t\tevent: "send_user_message",\n\t\t\t\t\t\t\terror: err instanceof Error ? err.message : String(err),\n\t\t\t\t\t\t});\n\t\t\t\t\t\tthrow err;\n\t\t\t\t\t}),`,
+	);
 }
 
 function findPackageManifests(root) {
@@ -217,8 +274,10 @@ function audit(config, outputRoot, npmEnvironment) {
 	const report = JSON.parse(result.stdout);
 	fs.writeFileSync(AUDIT_REPORT_PATH, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
 	fs.chmodSync(AUDIT_REPORT_PATH, 0o600);
-	if (report.error) {
-		throw new Error(`npm audit failed: ${report.error.summary ?? report.error.code ?? "unknown error"}`);
+	if (report.error || report.message) {
+		throw new Error(
+			`npm audit failed: ${report.error?.summary || report.error?.code || report.message || "unknown error"}`,
+		);
 	}
 
 	const findings = Object.keys(report.vulnerabilities ?? {}).sort();
@@ -250,6 +309,7 @@ export function buildPiOverlay() {
 
 	console.log(`Staging pinned Pi ${config.source.version} source with proxy-available audit fixes...`);
 	copySource(sourceRoot, outputRoot);
+	applyRuntimeSourceOverlay(outputRoot);
 	applyManifestOverlay(config, outputRoot);
 
 	const npmEnvironment = {
@@ -269,6 +329,7 @@ export function buildPiOverlay() {
 	run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund", `--registry=${registry}`], npmOptions);
 	run("npm", ["run", "build:offline"], npmOptions);
 	audit(config, outputRoot, npmEnvironment);
+	writePiOverlayStamp(ROOT);
 
 	console.log(`Built audited Pi runtime in ${path.relative(ROOT, outputRoot)} through ${registryUrl.origin}`);
 	return outputRoot;

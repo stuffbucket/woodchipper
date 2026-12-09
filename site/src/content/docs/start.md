@@ -12,10 +12,10 @@ You need:
 - Git;
 - [mise](https://mise.jdx.dev/);
 - Docker with Buildx for the first setup;
+- `unzip`, `make`, and a host C++ compiler (Xcode Command Line Tools on macOS, `g++` on Linux) for Ghidra provisioning;
 - an artifact you own or are authorized to inspect.
 
-The first setup installs pinned Node, pnpm, Python, and Java versions, initializes the Git submodules,
-builds two temporary dependency packages in Docker, and builds the local Pi runtime.
+The first setup installs pinned Node, pnpm, Python, and Java versions, downloads and verifies the official Ghidra 12.1.4 archive, builds its host-native decompiler when needed, initializes the Git submodules, builds two temporary dependency packages in Docker, and builds the local Pi runtime. Set `WOODCHIPPER_SKIP_GHIDRA_INSTALL=1` only when supplying a compatible Ghidra installation yourself.
 
 ## Install via Homebrew (macOS / Linux)
 
@@ -55,8 +55,7 @@ mise run setup
 mise run doctor
 ```
 
-The check covers REA, the skill installation, Java, and headless Ghidra. Fix a failed check before
-running an investigation.
+The check covers REA, Java, and the scoped headless Ghidra provider. Woodchipper's project-local skill pack is validated separately and global REA skill identity is intentionally out of scope. Fix a failed provider check before running an investigation.
 
 ## Open Woodchipper
 

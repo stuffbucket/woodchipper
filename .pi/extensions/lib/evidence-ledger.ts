@@ -236,14 +236,56 @@ export class EvidenceLedger {
 	constructor(projectRoot: string, initialTargetOrWorkspace?: string) {
 		this.projectRoot = resolveWoodchipperStateRoot(projectRoot);
 		const envWorkspace = process.env.WOODCHIPPER_WORKSPACE?.trim();
+		const envTargetPath = process.env.WOODCHIPPER_TARGET_PATH?.trim();
 		const initial = initialTargetOrWorkspace ?? envWorkspace ?? "default";
+		const initialIsPath =
+			initial !== "default" &&
+			(initial.includes("/") ||
+				initial.includes("\\") ||
+				(initialTargetOrWorkspace !== undefined && fs.existsSync(path.resolve(this.projectRoot, initial))));
 		this.workspaceSlug = initial === "default" ? "default" : deriveWorkspaceSlug(initial);
-		this.targetPath = initial !== "default" ? path.resolve(this.projectRoot, initial) : undefined;
+		this.targetPath = initialTargetOrWorkspace === undefined && envTargetPath
+			? path.resolve(envTargetPath)
+			: initialIsPath
+				? path.resolve(this.projectRoot, initial)
+				: undefined;
+		if (!process.env.WOODCHIPPER_WORKSPACE_MODE) {
+			process.env.WOODCHIPPER_WORKSPACE_MODE = this.targetPath
+				? "target"
+				: this.workspaceSlug === "default"
+					? "default"
+					: "named";
+		}
 		this.workspaceDir = path.join(this.projectRoot, "workspaces", this.workspaceSlug);
 		this.ledgerPath = path.join(this.workspaceDir, "evidence-ledger.json");
 		this.reportPath = path.join(this.workspaceDir, "REPORT.md");
 		this.triageMapPath = path.join(this.workspaceDir, "TRIAGE_MAP.md");
 		this.data = this.loadFromDisk();
+	}
+
+	/**
+	 * Bind a detected target to the current workspace without changing its directory.
+	 * This keeps Pi's startup `--session-dir` aligned with reports and Evidence when
+	 * the operator selected a named workspace before the first prompt was triaged.
+	 */
+	public bindTargetPath(targetPath: string): {
+		workspaceSlug: string;
+		workspaceDir: string;
+		reportPath: string;
+		triageMapPath: string;
+		ledgerPath: string;
+	} {
+		const resolved = path.resolve(this.projectRoot, targetPath);
+		this.targetPath = resolved;
+		this.data.targetPath = resolved;
+		this.saveToDisk();
+		return {
+			workspaceSlug: this.workspaceSlug,
+			workspaceDir: this.workspaceDir,
+			reportPath: this.reportPath,
+			triageMapPath: this.triageMapPath,
+			ledgerPath: this.ledgerPath,
+		};
 	}
 
 	/**
@@ -265,6 +307,10 @@ export class EvidenceLedger {
 		const nextSlug = deriveWorkspaceSlug(resolved ?? targetPath);
 		this.workspaceSlug = nextSlug;
 		this.targetPath = resolved;
+		process.env.WOODCHIPPER_WORKSPACE = nextSlug;
+		process.env.WOODCHIPPER_WORKSPACE_MODE = resolved ? "target" : nextSlug === "default" ? "default" : "named";
+		if (resolved) process.env.WOODCHIPPER_TARGET_PATH = resolved;
+		else delete process.env.WOODCHIPPER_TARGET_PATH;
 		this.workspaceDir = path.join(this.projectRoot, "workspaces", this.workspaceSlug);
 		this.ledgerPath = path.join(this.workspaceDir, "evidence-ledger.json");
 		this.reportPath = path.join(this.workspaceDir, "REPORT.md");

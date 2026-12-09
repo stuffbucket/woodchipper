@@ -15,7 +15,7 @@ recorded network packets (`.pcap`/`.pcapng`), and logic-analyzer captures.
 ## 1. Firmware Images & Headerless MCU Blobs
 
 1. **Region & Layout Triage:**
-   - Run `inspect_firmware_regions` (uses Binwalk/Unblob) to identify partition tables, SquashFS/JFFS2/UBI/cramfs filesystems, bootloaders, and kernels, and `inspect_binary_layout` (`detail: "summary"`) for container/section metadata.
+   - Run `inspect_firmware_regions` (uses Binwalk/Unblob) to identify partition tables, SquashFS/JFFS2/UBI/cramfs filesystems, bootloaders, and kernels. After extraction, route each native payload by format; use `inspect_binary_layout` only with `REA_PWNTOOLS_PYTHON` configured on Linux x64 for supported ELF64 x86-64 payloads.
 2. **Controlled Extraction:**
    - Call `extract_firmware` with a caller-selected **new absolute output directory** to unpack filesystems and hand off extracted ELF/raw binaries to `woodchipper-native`.
 3. **Headerless Raw Firmware / MCU Dumps:**
