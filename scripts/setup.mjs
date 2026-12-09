@@ -29,9 +29,16 @@ export function hashSourceTree(root) {
 			} else if (entry.isSymbolicLink()) {
 				hash.update(`L\0${rel}\0${fs.readlinkSync(full)}\0`);
 			} else if (entry.isFile()) {
-				const stat = fs.statSync(full);
-				hash.update(`F\0${rel}\0${stat.size}\0`);
-				hash.update(fs.readFileSync(full));
+				const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+				const descriptor = fs.openSync(full, flags);
+				try {
+					const stat = fs.fstatSync(descriptor);
+					if (!stat.isFile()) throw new Error(`Release source entry changed while hashing: ${full}`);
+					hash.update(`F\0${rel}\0${stat.size}\0`);
+					hash.update(fs.readFileSync(descriptor));
+				} finally {
+					fs.closeSync(descriptor);
+				}
 			}
 		}
 	};

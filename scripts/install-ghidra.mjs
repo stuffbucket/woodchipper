@@ -13,6 +13,11 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const GHIDRA_RELEASE = JSON.parse(
 	fs.readFileSync(path.join(SCRIPT_DIR, "ghidra-release.json"), "utf8"),
 );
+const OFFICIAL_GHIDRA_URL =
+	"https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip";
+if (GHIDRA_RELEASE.url !== OFFICIAL_GHIDRA_URL) {
+	throw new Error("ghidra-release.json URL does not match the pinned official Ghidra release");
+}
 
 export function defaultGhidraInstallDir(homeDir = os.homedir()) {
 	return path.join(homeDir, ".local", "share", "ghidra", GHIDRA_RELEASE.extractedRoot);
@@ -305,7 +310,7 @@ export async function installGhidra({ env = process.env, homeDir = os.homedir() 
 		if (suppliedArchive) throw new Error(`Preseeded Ghidra archive does not exist: ${archivePath}`);
 		const partial = `${cachedArchive}.${process.pid}.partial`;
 		try {
-			await downloadArchive(env.WOODCHIPPER_GHIDRA_URL || GHIDRA_RELEASE.url, partial, downloadTimeoutMs);
+			await downloadArchive(OFFICIAL_GHIDRA_URL, partial, downloadTimeoutMs);
 			await verifyGhidraArchive(partial);
 			fs.renameSync(partial, cachedArchive);
 		} finally {
